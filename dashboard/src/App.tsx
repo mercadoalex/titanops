@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { clearToken, getToken, onAuthChange } from './api/auth';
+import { SignIn } from './components/SignIn';
 import { ModuleHealth } from './components/ModuleHealth';
 import { ActionsFeed } from './components/ActionsFeed';
 import { ExplainView } from './components/ExplainView';
@@ -11,6 +13,13 @@ type View = 'health' | 'actions' | 'correlations' | 'audit' | 'ollinai';
 export function App() {
   const [view, setView] = useState<View>('health');
   const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(() => getToken() !== null);
+
+  useEffect(() => onAuthChange(() => setSignedIn(getToken() !== null)), []);
+
+  if (!signedIn) {
+    return <SignIn />;
+  }
 
   return (
     <div className="app">
@@ -70,6 +79,9 @@ export function App() {
             </li>
           </ul>
         </nav>
+        <button type="button" className="signout" onClick={clearToken}>
+          Sign out
+        </button>
       </header>
 
       <main className="app-main">

@@ -614,3 +614,27 @@ h4 {
   color: var(--color-text-muted);
   margin-top: 0.5rem;
 }
+
+/* Sign-in */
+.signin {
+  display: flex;
+  justify-content: center;
+  padding: 4rem 1rem;
+}
+
+.signin form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  width: 100%;
+  max-width: 24rem;
+}
+
+.signin input {
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.signout {
+  margin-left: auto;
+}
