@@ -323,3 +323,57 @@ func TestErrorClassification_Forbidden(t *testing.T) {
 		t.Errorf("expected ErrPermissionDenied, got %s", k8sErr.Category)
 	}
 }
+
+// --- IsControlPlane / OwnerKind Tests ---
+
+func TestIsControlPlane(t *testing.T) {
+	cp := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "cp-1", Labels: map[string]string{"node-role.kubernetes.io/control-plane": ""}}}
+	legacy := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "master-1", Labels: map[string]string{"node-role.kubernetes.io/master": ""}}}
+	worker := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "worker-1"}}
+	client := NewK8sClient(fake.NewSimpleClientset(cp, legacy, worker))
+
+	for name, want := range map[string]bool{"cp-1": true, "master-1": true, "worker-1": false} {
+		got, err := client.IsControlPlane(context.Background(), name)
+		if err != nil {
+			t.Fatalf("%s: unexpected error: %v", name, err)
+		}
+		if got != want {
+			t.Errorf("%s: IsControlPlane = %v, want %v", name, got, want)
+		}
+	}
+
+	_, err := client.IsControlPlane(context.Background(), "missing")
+	var k8sErr *K8sError
+	if !errors.As(err, &k8sErr) || k8sErr.Category != ErrNotFound {
+		t.Fatalf("expected not_found K8sError for a missing node, got %v", err)
+	}
+}
+
+func TestClientImplementsNodeInspector(t *testing.T) {
+	var _ NodeInspector = (*K8sClient)(nil)
+}
+
+func TestListPods_ReportsControllerOwnerKind(t *testing.T) {
+	yes, no := true, false
+	owned := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web-1", Namespace: "default", OwnerReferences: []metav1.OwnerReference{
+		{Kind: "ConfigMap", Name: "x", Controller: &no},
+		{Kind: "ReplicaSet", Name: "web", Controller: &yes},
+	}}}
+	bare := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare", Namespace: "default"}}
+	client := NewK8sClient(fake.NewSimpleClientset(owned, bare))
+
+	pods, err := client.ListPods(context.Background(), "default", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, p := range pods {
+		kinds[p.Name] = p.OwnerKind
+	}
+	if kinds["web-1"] != "ReplicaSet" {
+		t.Errorf("web-1 OwnerKind = %q, want ReplicaSet", kinds["web-1"])
+	}
+	if kinds["bare"] != "" {
+		t.Errorf("bare OwnerKind = %q, want empty", kinds["bare"])
+	}
+}

@@ -206,13 +206,36 @@ func (c *K8sClient) RestartPod(ctx context.Context, namespace, name string) erro
 	return nil
 }
 
+// IsControlPlane reports whether the node has a control-plane or master role label.
+// It returns a K8sError (category not_found) when the node does not exist.
+func (c *K8sClient) IsControlPlane(ctx context.Context, nodeName string) (bool, error) {
+	node, err := c.clientset.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return false, classifyError(err, fmt.Sprintf("node/%s", nodeName), "failed to get node")
+	}
+	for _, label := range []string{"node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master"} {
+		if _, ok := node.Labels[label]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // podToPodInfo converts a corev1.Pod to a PodInfo struct.
 func podToPodInfo(pod *corev1.Pod) PodInfo {
+	ownerKind := ""
+	for _, ref := range pod.OwnerReferences {
+		if ref.Controller != nil && *ref.Controller {
+			ownerKind = ref.Kind
+			break
+		}
+	}
 	return PodInfo{
 		Name:      pod.Name,
 		Namespace: pod.Namespace,
 		NodeName:  pod.Spec.NodeName,
 		Status:    string(pod.Status.Phase),
 		Labels:    pod.Labels,
+		OwnerKind: ownerKind,
 	}
 }

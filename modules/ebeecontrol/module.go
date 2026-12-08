@@ -73,19 +73,13 @@ func (m *EbeecontrolModule) Start(ctx context.Context, kernel platform.Kernel) e
 	emitter := &platformEmitter{kernel: kernel}
 
 	agent, err := NewAgent(cfg, AgentDeps{
-		Dynatrace: dynatrace,
-		Deployer:  deployer,
-		Tetragon:  tetragon,
-		Trainer:   trainer,
-		Emitter:   emitter,
-		IsolatePod: func(ctx context.Context, podID string) error {
-			// Delegate to kernel's K8s client when available.
-			// In production, this applies a deny-all NetworkPolicy.
-			return nil
-		},
-		BlockIP: func(ctx context.Context, podID string) error {
-			return nil
-		},
+		Dynatrace:  dynatrace,
+		Deployer:   deployer,
+		Tetragon:   tetragon,
+		Trainer:    trainer,
+		Emitter:    emitter,
+		IsolatePod: isolatePodNotImplemented,
+		BlockIP:    blockIPNotImplemented,
 		DeployHoneytokens: func(ctx context.Context, namespace string, count int) error {
 			_, deployErr := deployer.Deploy(ctx, DeploymentRequest{
 				PodID:     "reactive-deploy",
@@ -120,6 +114,18 @@ func (m *EbeecontrolModule) Start(ctx context.Context, kernel platform.Kernel) e
 	)
 
 	return nil
+}
+
+// isolatePodNotImplemented stands in for pod isolation until it is wired to the
+// Kubernetes API. It must fail: returning nil would record an isolation that did
+// not happen. The TypeScript repository has the NetworkPolicy logic to port.
+func isolatePodNotImplemented(_ context.Context, podID string) error {
+	return fmt.Errorf("isolating pod %q: %w", podID, ErrNotImplemented)
+}
+
+// blockIPNotImplemented is the same stand-in for network blocking.
+func blockIPNotImplemented(_ context.Context, podID string) error {
+	return fmt.Errorf("blocking network for pod %q: %w", podID, ErrNotImplemented)
 }
 
 // Stop gracefully shuts down the eBeeControl agent.

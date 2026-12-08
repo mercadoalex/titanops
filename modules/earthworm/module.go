@@ -68,7 +68,10 @@ func (m *EarthwormModule) Start(ctx context.Context, kernel platform.Kernel) err
 	m.agent = agent
 
 	logger := kernel.Logger(earthwormModuleID)
-	logger.Info("module started", "node", cfg.NodeID, "threshold", cfg.Threshold)
+	logger.Info("module started", "node", cfg.NodeID, "threshold", cfg.Threshold, "mode", string(cfg.Mode))
+	if cfg.Mode != ModeEnforce {
+		logger.Info("observe mode: remediation is recommended and reported, never executed; set Mode to \"enforce\" in the module config to allow changes")
+	}
 
 	return nil
 }

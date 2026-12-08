@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -150,8 +151,10 @@ func main() {
 		actionExecutor = &dryRunExecutor{}
 		log.Println("Action executor: dry-run (actions logged, not executed)")
 	default:
-		actionExecutor = &correlation.NoOpExecutor{} // Replace with real executor when available
-		log.Println("Action executor: no-op (production executor not yet wired)")
+		// No production executor exists yet. Fail every action explicitly, so an incident
+		// records ActionExecuted=false with the reason, instead of a no-op reporting success.
+		actionExecutor = &correlation.FailingExecutor{Err: errActionsNotImplemented}
+		log.Println("Action executor: none (production executor not yet built; recommended actions are reported as not executed)")
 	}
 
 	engine, err := correlation.NewEngine(correlationCfg, exporter, actionExecutor)
@@ -284,6 +287,9 @@ func main() {
 	_ = aiProvider
 	_ = exporter
 }
+
+// errActionsNotImplemented is reported for every auto-action until a real executor exists.
+var errActionsNotImplemented = errors.New("auto-actions are not implemented yet; recommended action was not executed")
 
 // createExporter builds the multi-exporter from the platform configuration.
 func createExporter(cfg export.Config) export.Exporter {

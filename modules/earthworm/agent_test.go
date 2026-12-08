@@ -67,6 +67,16 @@ type mockK8sClient struct {
 	restartedPods []string
 	deletedPods   []string
 	err          error
+	controlPlane map[string]bool
+	inspectErr   error
+}
+
+// IsControlPlane implements k8s.NodeInspector.
+func (m *mockK8sClient) IsControlPlane(ctx context.Context, nodeName string) (bool, error) {
+	if m.inspectErr != nil {
+		return false, m.inspectErr
+	}
+	return m.controlPlane[nodeName], nil
 }
 
 func (m *mockK8sClient) ReadSecret(ctx context.Context, namespace, name, key string) ([]byte, error) {
@@ -112,6 +122,7 @@ func newTestAgent(t *testing.T, provider ai.Provider, emitter EventEmitter, k8sC
 		Threshold:      0.75,
 		NodeID:         "node-1",
 		RuleThresholds: DefaultRuleThresholds(),
+		Mode:           ModeEnforce,
 	}
 	agent, err := NewAgent(cfg, provider, emitter, k8sClient)
 	if err != nil {
@@ -209,7 +220,7 @@ func TestProcessHeartbeat_ScoreAboveThreshold_RemediationExecuted(t *testing.T) 
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -293,7 +304,7 @@ func TestProcessHeartbeat_ModelFailure_FallsBackToRules(t *testing.T) {
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -339,7 +350,7 @@ func TestProcessHeartbeat_ModelUnavailable_FallsBackToRules(t *testing.T) {
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -372,7 +383,7 @@ func TestProcessHeartbeat_InferenceTimeout_FallsBackToRules(t *testing.T) {
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -410,7 +421,7 @@ func TestProcessHeartbeat_EventEmittedOnAction(t *testing.T) {
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -488,7 +499,7 @@ func TestProcessHeartbeat_ContextDeadlineExceeded_FallsBackToRules(t *testing.T)
 	emitter := &mockEmitter{}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 
@@ -688,7 +699,7 @@ func TestProcessHeartbeat_EventEmitFailure_DoesNotFailAction(t *testing.T) {
 	emitter := &mockEmitter{err: errors.New("emit failed")}
 	k8sClient := &mockK8sClient{
 		pods: []k8s.PodInfo{
-			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running"},
+			{Name: "pod-1", Namespace: "default", NodeName: "node-1", Status: "Running", OwnerKind: "ReplicaSet"},
 		},
 	}
 

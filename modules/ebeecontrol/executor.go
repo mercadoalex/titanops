@@ -2,12 +2,18 @@ package ebeecontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+// ErrNotImplemented is returned by response actions that are not wired to a real
+// implementation yet. The executor reports such an action as failed, without
+// retrying, so a stub can never be recorded as a successful response.
+var ErrNotImplemented = errors.New("not implemented")
 
 // ResponseExecutorDeps provides the operations needed to execute response actions.
 // All functions are injected for testability.
@@ -120,6 +126,7 @@ func executePodIsolation(
 	interval := cfg.IsolationRetryInterval
 
 	var lastErr error
+	used := maxRetries
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
 			// Alert on retry.
@@ -136,20 +143,25 @@ func executePodIsolation(
 
 		if err := deps.IsolatePod(ctx, podID); err != nil {
 			lastErr = err
+			if errors.Is(err, ErrNotImplemented) {
+				// Retrying cannot help. Stop and escalate.
+				used = attempt
+				break
+			}
 			continue
 		}
 		return ActionSuccess, attempt
 	}
 
-	// All retries exhausted — critical alert.
+	// Failed: retries exhausted, or the action is not implemented — critical alert.
 	msg := fmt.Sprintf(
-		"CRITICAL: Pod isolation failed for %s after all retries exhausted. Manual intervention required. Last error: %v",
+		"CRITICAL: Pod isolation failed for %s. Manual intervention required. Last error: %v",
 		podID, lastErr,
 	)
 	_ = deps.SendAlert(ctx, msg)
 	*criticalFailures = append(*criticalFailures, fmt.Sprintf("Pod isolation failed for %s: %v", podID, lastErr))
 
-	return ActionFailure, maxRetries
+	return ActionFailure, used
 }
 
 // executeIPBlock blocks IP access for a pod with retry logic.
@@ -165,6 +177,7 @@ func executeIPBlock(
 	interval := cfg.IPBlockRetryInterval
 
 	var lastErr error
+	used := maxRetries
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
 			_ = deps.SendAlert(ctx, fmt.Sprintf(
@@ -180,17 +193,21 @@ func executeIPBlock(
 
 		if err := deps.BlockIP(ctx, podID); err != nil {
 			lastErr = err
+			if errors.Is(err, ErrNotImplemented) {
+				used = attempt
+				break
+			}
 			continue
 		}
 		return ActionSuccess, attempt
 	}
 
 	_ = deps.SendAlert(ctx, fmt.Sprintf(
-		"IP block failed for %s after all retries exhausted. Last error: %v",
+		"IP block failed for %s. Last error: %v",
 		podID, lastErr,
 	))
 
-	return ActionFailure, maxRetries
+	return ActionFailure, used
 }
 
 // executeHoneytokenDeployment deploys 2 additional honeytokens in the namespace.
