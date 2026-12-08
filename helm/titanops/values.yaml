@@ -80,6 +80,12 @@ eventBus:
 gateway:
   enabled: true
   replicas: 1
+  # API authentication. The gateway refuses to start without tokens (it fails closed).
+  # Create a Secret holding a JSON list of {"id","role","sha256"} entries, where sha256 is
+  # the hex SHA-256 of each token and role is "viewer" or "operator". See docs/gateway-auth.md.
+  auth:
+    existingSecret: ""
+    secretKey: tokens.json
   image:
     repository: titanops/gateway
     tag: "0.1.0"

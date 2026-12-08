@@ -100,6 +100,21 @@ func main() {
 	log.Printf("Config: addr=%s, models=%s, window=%s, threshold=%d, dedup=%s",
 		cfg.HTTPAddr, cfg.ModelDir, cfg.CorrelationTimeWindow, cfg.ConfidenceThreshold, cfg.DedupWindow)
 
+	// 1b. Gateway authentication. Validate before anything starts: the API must never
+	// come up open by accident.
+	gwAuth, err := gateway.OSAuthenticatorFromEnv()
+	if err != nil {
+		log.Fatalf("Gateway authentication: %v", err)
+	}
+	if gwAuth.IsDisabled() {
+		if err := gateway.AllowDisabledFor(cfg.HTTPAddr); err != nil {
+			log.Fatalf("Gateway authentication: %v", err)
+		}
+		log.Println("WARNING: gateway authentication is DISABLED. Every request is treated as operator \"anonymous-dev\". Loopback development only.")
+	} else {
+		log.Printf("Gateway authentication: %d token identities configured", gwAuth.Count())
+	}
+
 	// 2. Create AI provider (local ONNX inference, zero cloud dependencies)
 	var aiProvider ai.Provider
 	switch mode {
@@ -204,42 +219,56 @@ func main() {
 
 	// 6. Create API gateway (serves dashboard and exposes platform state)
 	gw := gateway.NewGateway()
+	gw.SetAuthenticator(gwAuth)
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux
 	mux := http.NewServeMux()
 	gw.RegisterRoutes(mux)
 
-	// Health check endpoint for Kubernetes readiness/liveness probes
+	// Health check endpoint for Kubernetes readiness/liveness probes. It is the only
+	// unauthenticated route and reveals nothing about the platform.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, "ok")
 	})
 
-	// Platform info endpoint
-	mux.HandleFunc("/api/info", func(w http.ResponseWriter, r *http.Request) {
+	// Platform info endpoint (viewer role).
+	mux.Handle("/api/info", gw.Protect(gateway.RoleViewer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"platform":"titanops","version":"0.1.0","cluster":"%s","components":{"correlation":true,"gateway":true,"ai":%t,"kernel":true}}`,
-			clusterID, aiProvider != nil)
-	})
+		info := map[string]interface{}{
+			"platform": "titanops",
+			"version":  "0.1.0",
+			"cluster":  clusterID,
+			"components": map[string]bool{
+				"correlation": true,
+				"gateway":     true,
+				"ai":          aiProvider != nil,
+				"kernel":      true,
+			},
+		}
+		_ = json.NewEncoder(w).Encode(info)
+	})))
 
-	// Module health endpoint (aggregated from kernel)
-	mux.HandleFunc("/api/modules/health", func(w http.ResponseWriter, r *http.Request) {
+	// Module health endpoint, aggregated from the kernel (viewer role).
+	mux.Handle("/api/modules/health", gw.Protect(gateway.RoleViewer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		health := kernel.HealthCheckAll(r.Context())
 		data, _ := json.Marshal(health)
 		w.Write(data)
-	})
+	})))
 
 	log.Println("Routes registered: /api/health, /api/actions, /api/correlations, /api/overrides, /api/audit, /api/explain/, /healthz, /api/info, /api/modules/health")
 
 	// 8. Start HTTP server with graceful shutdown
 	server := &http.Server{
-		Addr:         cfg.HTTPAddr,
-		Handler:      mux,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              cfg.HTTPAddr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
 	}
 
 	// Channel to signal shutdown
