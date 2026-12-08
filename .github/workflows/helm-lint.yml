@@ -1,0 +1,48 @@
+# Reusable workflow: lint and render a Helm chart with its dependencies.
+name: Helm lint (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      chart-path:
+        type: string
+        required: true
+      values-file:
+        description: Optional extra values file for the render step
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  helm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+
+      - name: Update dependencies
+        env:
+          CHART: ${{ inputs.chart-path }}
+        run: helm dependency update "$CHART"
+
+      - name: Lint
+        env:
+          CHART: ${{ inputs.chart-path }}
+        run: helm lint "$CHART" --strict
+
+      - name: Render
+        env:
+          CHART: ${{ inputs.chart-path }}
+          VALUES: ${{ inputs.values-file }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$VALUES" ]; then args+=(-f "$VALUES"); fi
+          helm template test "$CHART" "${args[@]}" > /tmp/rendered.yaml
+          echo "Rendered $(grep -c '^kind:' /tmp/rendered.yaml) objects"

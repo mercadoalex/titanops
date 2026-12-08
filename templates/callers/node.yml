@@ -1,0 +1,18 @@
+# ebeecontrol, OllinAI (Node/TypeScript). Copy to .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {}
+jobs:
+  node:
+    uses: mercadoalex/.github/.github/workflows/node-ci.yml@main
+    permissions:
+      contents: read
+    with:
+      audit-level: high
+  secrets:
+    uses: mercadoalex/.github/.github/workflows/secret-scan.yml@main
+    permissions:
+      contents: read

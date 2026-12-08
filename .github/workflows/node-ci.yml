@@ -1,0 +1,73 @@
+# Reusable workflow: install, typecheck, lint, test and audit a Node/TypeScript project.
+name: Node CI (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: "."
+      node-version-file:
+        description: File with the Node version (.nvmrc or package.json)
+        type: string
+        default: package.json
+      typecheck-command:
+        type: string
+        default: "npx tsc --noEmit"
+      lint-command:
+        description: Empty string skips lint
+        type: string
+        default: "npm run lint"
+      test-command:
+        type: string
+        default: "npm test --if-present"
+      audit-level:
+        description: Fail on advisories at or above this level (low, moderate, high, critical)
+        type: string
+        default: high
+
+permissions: {}
+
+jobs:
+  node:
+    name: typecheck, lint, test, audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: ${{ inputs.working-directory }}/${{ inputs.node-version-file }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        env:
+          CMD: ${{ inputs.typecheck-command }}
+        run: bash -c "$CMD"
+
+      - name: Lint
+        if: ${{ inputs.lint-command != '' }}
+        env:
+          CMD: ${{ inputs.lint-command }}
+        run: bash -c "$CMD"
+
+      - name: Test
+        env:
+          CMD: ${{ inputs.test-command }}
+        run: bash -c "$CMD"
+
+      # Blocking: do not append "|| true". Raise the level only with a written reason.
+      - name: npm audit
+        env:
+          LEVEL: ${{ inputs.audit-level }}
+        run: npm audit --audit-level="$LEVEL"

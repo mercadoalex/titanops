@@ -1,0 +1,81 @@
+# Reusable workflow: build, vet, test (race) and vulnerability-scan Go code.
+# Works for a single module or a go.work workspace.
+name: Go CI (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      go-version-file:
+        description: File that declares the Go version (go.mod, or go.work)
+        type: string
+        default: go.mod
+      working-directory:
+        type: string
+        default: "."
+      workspace:
+        description: Set true to loop over every module listed in go.work
+        type: boolean
+        default: false
+      test-flags:
+        type: string
+        default: "-race -timeout 180s"
+      govulncheck:
+        description: Run govulncheck (reports reachable known vulnerabilities)
+        type: boolean
+        default: true
+
+permissions: {}
+
+jobs:
+  go:
+    name: build, vet, test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: ${{ inputs.working-directory }}/${{ inputs.go-version-file }}
+          cache-dependency-path: ${{ inputs.working-directory }}/**/go.sum
+
+      - name: Build, vet, test
+        env:
+          WORKSPACE: ${{ inputs.workspace }}
+          TEST_FLAGS: ${{ inputs.test-flags }}
+        run: |
+          set -euo pipefail
+          if [ "$WORKSPACE" = "true" ]; then
+            mods=$(grep -E '^\s*\./' go.work | tr -d '\t ')
+          else
+            mods="."
+          fi
+          for mod in $mods; do
+            echo "::group::$mod"
+            (cd "$mod" && go build ./... && go vet ./... && go test $TEST_FLAGS ./...)
+            echo "::endgroup::"
+          done
+
+      - name: govulncheck
+        if: ${{ inputs.govulncheck }}
+        env:
+          WORKSPACE: ${{ inputs.workspace }}
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          if [ "$WORKSPACE" = "true" ]; then
+            mods=$(grep -E '^\s*\./' go.work | tr -d '\t ')
+          else
+            mods="."
+          fi
+          for mod in $mods; do
+            echo "::group::govulncheck $mod"
+            (cd "$mod" && "$(go env GOPATH)/bin/govulncheck" ./...)
+            echo "::endgroup::"
+          done

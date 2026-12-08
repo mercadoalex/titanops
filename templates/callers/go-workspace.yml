@@ -1,0 +1,19 @@
+# titanops (go.work workspace). Copy to .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {}
+jobs:
+  go:
+    uses: mercadoalex/.github/.github/workflows/go-ci.yml@main   # pin to a commit SHA once the repo is public and stable
+    permissions:
+      contents: read
+    with:
+      go-version-file: go.work
+      workspace: true
+  secrets:
+    uses: mercadoalex/.github/.github/workflows/secret-scan.yml@main
+    permissions:
+      contents: read

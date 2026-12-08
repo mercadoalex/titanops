@@ -1,0 +1,34 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you expect, and what did you see?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: Kubernetes version, distribution, node kernel version, architecture
+  - type: dropdown
+    id: status
+    attributes:
+      label: Feature status in the docs
+      description: What does the README or STATUS page say about this feature?
+      options: [Measured, Built, Planned, Not documented]

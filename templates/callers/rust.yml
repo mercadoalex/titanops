@@ -1,0 +1,16 @@
+# tlapix (Rust workspace). Copy to .github/workflows/ci.yml
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions: {}
+jobs:
+  rust:
+    uses: mercadoalex/.github/.github/workflows/rust-ci.yml@main
+    permissions:
+      contents: read
+  secrets:
+    uses: mercadoalex/.github/.github/workflows/secret-scan.yml@main
+    permissions:
+      contents: read
