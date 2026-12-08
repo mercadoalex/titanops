@@ -3,6 +3,7 @@ package export
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -141,10 +142,30 @@ func TestOTLPBackend_IsEnabled(t *testing.T) {
 }
 
 func TestOTLPBackend_Send(t *testing.T) {
-	b := NewOTLPBackend(&OTLPConfig{Enabled: true, Endpoint: "http://localhost:4318"})
-	err := b.Send(context.Background(), sampleEvent())
-	if err != nil {
+	srv := newTestSink(t)
+	b := NewOTLPBackend(&OTLPConfig{Enabled: true, Endpoint: srv.URL}, srv.options()...)
+	if err := b.Send(context.Background(), sampleEvent()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/v1/logs" {
+		t.Fatalf("expected one POST to /v1/logs, got %+v", reqs)
+	}
+	var body struct {
+		ResourceLogs []struct {
+			ScopeLogs []struct {
+				LogRecords []struct {
+					TimeUnixNano string `json:"timeUnixNano"`
+				} `json:"logRecords"`
+			} `json:"scopeLogs"`
+		} `json:"resourceLogs"`
+	}
+	if err := json.Unmarshal(reqs[0].Body, &body); err != nil || len(body.ResourceLogs) != 1 ||
+		len(body.ResourceLogs[0].ScopeLogs) != 1 || len(body.ResourceLogs[0].ScopeLogs[0].LogRecords) != 1 {
+		t.Fatalf("body is not an OTLP logs request: %v %s", err, reqs[0].Body)
+	}
+	if got := body.ResourceLogs[0].ScopeLogs[0].LogRecords[0].TimeUnixNano; got != fmt.Sprint(sampleEvent().Timestamp.UnixNano()) {
+		t.Errorf("timeUnixNano should be the decimal string of the nanosecond time, got %q", got)
 	}
 }
 
@@ -243,10 +264,17 @@ func TestSplunkBackend_IsEnabled(t *testing.T) {
 }
 
 func TestSplunkBackend_Send(t *testing.T) {
-	b := NewSplunkBackend(&SplunkConfig{Enabled: true, HECUrl: "http://localhost:8088", HECToken: "tok"})
-	err := b.Send(context.Background(), sampleEvent())
-	if err != nil {
+	srv := newTestSink(t)
+	b := NewSplunkBackend(&SplunkConfig{Enabled: true, HECUrl: srv.URL, HECToken: "tok"}, srv.options()...)
+	if err := b.Send(context.Background(), sampleEvent()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/services/collector/event" {
+		t.Fatalf("expected one POST to /services/collector/event, got %+v", reqs)
+	}
+	if got := reqs[0].Header.Get("Authorization"); got != "Splunk tok" {
+		t.Errorf("unexpected Authorization header %q", got)
 	}
 }
 
@@ -312,10 +340,21 @@ func TestDynatraceBackend_IsEnabled(t *testing.T) {
 }
 
 func TestDynatraceBackend_Send(t *testing.T) {
-	b := NewDynatraceBackend(&DynatraceConfig{Enabled: true, APIUrl: "http://dt.local", APIToken: "tok"})
-	err := b.Send(context.Background(), sampleEvent())
-	if err != nil {
+	srv := newTestSink(t)
+	b := NewDynatraceBackend(&DynatraceConfig{Enabled: true, APIUrl: srv.URL, APIToken: "tok", EntitySelector: `type("SERVICE")`}, srv.options()...)
+	if err := b.Send(context.Background(), sampleEvent()); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/api/v2/events/ingest" {
+		t.Fatalf("expected one POST to /api/v2/events/ingest, got %+v", reqs)
+	}
+	if got := reqs[0].Header.Get("Authorization"); got != "Api-Token tok" {
+		t.Errorf("unexpected Authorization header %q", got)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(reqs[0].Body, &m); err != nil || m["entitySelector"] != `type("SERVICE")` {
+		t.Errorf("entitySelector missing from body: %v %s", err, reqs[0].Body)
 	}
 }
 
@@ -501,31 +540,40 @@ func TestWebhookBackend_MaxRetries(t *testing.T) {
 }
 
 func TestWebhookBackend_Send_FilteredEvent(t *testing.T) {
+	srv := newTestSink(t)
 	b := NewWebhookBackend(WebhookConfig{
-		Endpoint: "https://hooks.example.com/alert",
+		Endpoint: srv.URL + "/alert",
 		Events:   []string{"critical"},
-	}, nil)
+	}, nil, srv.options()...)
 
-	// Low severity should be filtered out - no error
+	// Low severity should be filtered out - no error, nothing sent
 	event := sampleEvent()
 	event.Severity = "low"
 	err := b.Send(context.Background(), event)
 	if err != nil {
 		t.Fatalf("filtered event should not return error, got: %v", err)
 	}
+	if n := len(srv.requests()); n != 0 {
+		t.Fatalf("filtered event must not be sent, got %d requests", n)
+	}
 }
 
 func TestWebhookBackend_Send_PassingEvent(t *testing.T) {
+	srv := newTestSink(t)
 	b := NewWebhookBackend(WebhookConfig{
-		Endpoint: "https://hooks.example.com/alert",
+		Endpoint: srv.URL + "/alert",
 		Events:   []string{"critical", "high"},
-	}, nil)
+	}, nil, srv.options()...)
 
 	event := sampleEvent()
 	event.Severity = "high"
 	err := b.Send(context.Background(), event)
 	if err != nil {
 		t.Fatalf("passing event should not return error, got: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/alert" {
+		t.Fatalf("expected one POST to /alert, got %+v", reqs)
 	}
 }
 

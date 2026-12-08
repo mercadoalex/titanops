@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"sort"
 	"strings"
 	"time"
 )
@@ -89,11 +90,12 @@ func buildPrometheusLabels(event Event) string {
 // OTLPBackend serializes events as JSON for OTLP endpoint.
 type OTLPBackend struct {
 	config *OTLPConfig
+	snd    *sender
 }
 
 // NewOTLPBackend creates a new OTLP backend with the given config.
-func NewOTLPBackend(config *OTLPConfig) *OTLPBackend {
-	return &OTLPBackend{config: config}
+func NewOTLPBackend(config *OTLPConfig, opts ...Option) *OTLPBackend {
+	return &OTLPBackend{config: config, snd: newSender(opts...)}
 }
 
 func (o *OTLPBackend) Name() string { return "otlp" }
@@ -102,26 +104,26 @@ func (o *OTLPBackend) IsEnabled() bool {
 	return o.config != nil && o.config.Enabled
 }
 
-// Send formats the event as OTLP JSON and logs it.
-// Real HTTP client will be added later.
-func (o *OTLPBackend) Send(_ context.Context, event Event) error {
-	_, err := FormatOTLP(event)
+// Send posts the event as an OTLP/HTTP JSON logs request to Endpoint (path /v1/logs is used when
+// the endpoint has none).
+func (o *OTLPBackend) Send(ctx context.Context, event Event) error {
+	body, err := FormatOTLPLogsRequest(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "otlp", Cause: err}
 	}
-	return nil
+	return o.snd.post(ctx, withDefaultPath(o.config.Endpoint, "/v1/logs"), nil, body)
 }
 
 // otlpLogRecord represents an OTLP log record in JSON format.
 type otlpLogRecord struct {
-	TimeUnixNano         int64             `json:"timeUnixNano"`
-	SeverityNumber       int               `json:"severityNumber"`
-	SeverityText         string            `json:"severityText"`
-	Body                 string            `json:"body"`
-	Attributes           []otlpKeyValue    `json:"attributes"`
-	Resource             otlpResource      `json:"resource"`
-	TraceID              string            `json:"traceId,omitempty"`
-	SpanID               string            `json:"spanId,omitempty"`
+	TimeUnixNano   int64          `json:"timeUnixNano"`
+	SeverityNumber int            `json:"severityNumber"`
+	SeverityText   string         `json:"severityText"`
+	Body           string         `json:"body"`
+	Attributes     []otlpKeyValue `json:"attributes"`
+	Resource       otlpResource   `json:"resource"`
+	TraceID        string         `json:"traceId,omitempty"`
+	SpanID         string         `json:"spanId,omitempty"`
 }
 
 type otlpKeyValue struct {
@@ -137,7 +139,10 @@ type otlpResource struct {
 	Attributes []otlpKeyValue `json:"attributes"`
 }
 
-// FormatOTLP formats an event as OTLP JSON.
+// FormatOTLP formats an event as a single flat log record.
+//
+// Deprecated: this is not a valid OTLP/HTTP request body (it lacks the resourceLogs/scopeLogs
+// envelope). OTLPBackend sends FormatOTLPLogsRequest instead.
 func FormatOTLP(event Event) ([]byte, error) {
 	record := otlpLogRecord{
 		TimeUnixNano:   event.Timestamp.UnixNano(),
@@ -188,14 +193,99 @@ func severityToOTLPNumber(severity string) int {
 	}
 }
 
+// OTLP/HTTP JSON logs request (ExportLogsServiceRequest). 64-bit integers are strings in proto3 JSON.
+type otlpAnyValue struct {
+	StringValue string `json:"stringValue"`
+}
+
+type otlpAttr struct {
+	Key   string       `json:"key"`
+	Value otlpAnyValue `json:"value"`
+}
+
+type otlpLogsRequest struct {
+	ResourceLogs []otlpResourceLogs `json:"resourceLogs"`
+}
+
+type otlpResourceLogs struct {
+	Resource struct {
+		Attributes []otlpAttr `json:"attributes"`
+	} `json:"resource"`
+	ScopeLogs []struct {
+		Scope struct {
+			Name string `json:"name"`
+		} `json:"scope"`
+		LogRecords []otlpLogRecordV1 `json:"logRecords"`
+	} `json:"scopeLogs"`
+}
+
+type otlpLogRecordV1 struct {
+	TimeUnixNano         string       `json:"timeUnixNano"`
+	ObservedTimeUnixNano string       `json:"observedTimeUnixNano"`
+	SeverityNumber       int          `json:"severityNumber"`
+	SeverityText         string       `json:"severityText"`
+	Body                 otlpAnyValue `json:"body"`
+	Attributes           []otlpAttr   `json:"attributes"`
+}
+
+// FormatOTLPLogsRequest formats an event as an OTLP/HTTP JSON logs export request.
+func FormatOTLPLogsRequest(event Event) ([]byte, error) {
+	str := func(k, v string) otlpAttr { return otlpAttr{Key: k, Value: otlpAnyValue{StringValue: v}} }
+	ts := fmt.Sprintf("%d", event.Timestamp.UnixNano())
+	rec := otlpLogRecordV1{
+		TimeUnixNano:         ts,
+		ObservedTimeUnixNano: ts,
+		SeverityNumber:       severityToOTLPNumber(event.Severity),
+		SeverityText:         strings.ToUpper(event.Severity),
+		Body:                 otlpAnyValue{StringValue: string(event.Payload)},
+		Attributes: []otlpAttr{
+			str("event_type", event.EventType),
+			str("event_id", event.EventID),
+			str("namespace", event.Namespace),
+			str("module", event.Module),
+		},
+	}
+	if event.Node != "" {
+		rec.Attributes = append(rec.Attributes, str("k8s.node.name", event.Node))
+	}
+	if event.Pod != "" {
+		rec.Attributes = append(rec.Attributes, str("k8s.pod.name", event.Pod))
+	}
+	keys := make([]string, 0, len(event.Labels))
+	for k := range event.Labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		rec.Attributes = append(rec.Attributes, str("label."+k, event.Labels[k]))
+	}
+
+	var rl otlpResourceLogs
+	rl.Resource.Attributes = []otlpAttr{str("service.name", "titanops-"+event.Module)}
+	rl.ScopeLogs = append(rl.ScopeLogs, struct {
+		Scope struct {
+			Name string `json:"name"`
+		} `json:"scope"`
+		LogRecords []otlpLogRecordV1 `json:"logRecords"`
+	}{LogRecords: []otlpLogRecordV1{rec}})
+	rl.ScopeLogs[0].Scope.Name = "titanops-export"
+
+	data, err := json.Marshal(otlpLogsRequest{ResourceLogs: []otlpResourceLogs{rl}})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal OTLP logs request: %w", err)
+	}
+	return data, nil
+}
+
 // SplunkBackend formats events as Splunk HEC JSON payload.
 type SplunkBackend struct {
 	config *SplunkConfig
+	snd    *sender
 }
 
 // NewSplunkBackend creates a new Splunk HEC backend with the given config.
-func NewSplunkBackend(config *SplunkConfig) *SplunkBackend {
-	return &SplunkBackend{config: config}
+func NewSplunkBackend(config *SplunkConfig, opts ...Option) *SplunkBackend {
+	return &SplunkBackend{config: config, snd: newSender(opts...)}
 }
 
 func (s *SplunkBackend) Name() string { return "splunk" }
@@ -204,14 +294,15 @@ func (s *SplunkBackend) IsEnabled() bool {
 	return s.config != nil && s.config.Enabled
 }
 
-// Send formats the event as Splunk HEC JSON and logs it.
-// Real HTTP client will be added later.
-func (s *SplunkBackend) Send(_ context.Context, event Event) error {
-	_, err := FormatSplunkHEC(event)
+// Send posts the event to the HEC endpoint (/services/collector/event is used when HECUrl has no
+// path) with the token in the Authorization header.
+func (s *SplunkBackend) Send(ctx context.Context, event Event) error {
+	body, err := FormatSplunkHEC(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "splunk", Cause: err}
 	}
-	return nil
+	headers := map[string]string{"Authorization": "Splunk " + s.config.HECToken}
+	return s.snd.post(ctx, withDefaultPath(s.config.HECUrl, "/services/collector/event"), headers, body)
 }
 
 // splunkHECEvent represents a Splunk HTTP Event Collector payload.
@@ -259,11 +350,12 @@ func FormatSplunkHEC(event Event) ([]byte, error) {
 // DynatraceBackend formats events as Dynatrace API JSON.
 type DynatraceBackend struct {
 	config *DynatraceConfig
+	snd    *sender
 }
 
 // NewDynatraceBackend creates a new Dynatrace backend with the given config.
-func NewDynatraceBackend(config *DynatraceConfig) *DynatraceBackend {
-	return &DynatraceBackend{config: config}
+func NewDynatraceBackend(config *DynatraceConfig, opts ...Option) *DynatraceBackend {
+	return &DynatraceBackend{config: config, snd: newSender(opts...)}
 }
 
 func (d *DynatraceBackend) Name() string { return "dynatrace" }
@@ -272,14 +364,25 @@ func (d *DynatraceBackend) IsEnabled() bool {
 	return d.config != nil && d.config.Enabled
 }
 
-// Send formats the event as Dynatrace API JSON and logs it.
-// Real HTTP client will be added later.
-func (d *DynatraceBackend) Send(_ context.Context, event Event) error {
-	_, err := FormatDynatrace(event)
+// Send posts the event to the Events API v2 (/api/v2/events/ingest is used when APIUrl has no path)
+// with the token in the Authorization header. Not yet verified against a live tenant.
+func (d *DynatraceBackend) Send(ctx context.Context, event Event) error {
+	body, err := FormatDynatrace(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "dynatrace", Cause: err}
 	}
-	return nil
+	if d.config.EntitySelector != "" {
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			return &BackendFormatError{BackendName: "dynatrace", Cause: err}
+		}
+		m["entitySelector"] = d.config.EntitySelector
+		if body, err = json.Marshal(m); err != nil {
+			return &BackendFormatError{BackendName: "dynatrace", Cause: err}
+		}
+	}
+	headers := map[string]string{"Authorization": "Api-Token " + d.config.APIToken}
+	return d.snd.post(ctx, withDefaultPath(d.config.APIUrl, "/api/v2/events/ingest"), headers, body)
 }
 
 // dynatraceEvent represents a Dynatrace ingestion API event.
@@ -352,10 +455,11 @@ type WebhookBackend struct {
 	timeout    time.Duration
 	maxRetries int
 	logger     *log.Logger
+	snd        *sender
 }
 
 // NewWebhookBackend creates a new webhook backend with severity filtering.
-func NewWebhookBackend(config WebhookConfig, logger *log.Logger) *WebhookBackend {
+func NewWebhookBackend(config WebhookConfig, logger *log.Logger, opts ...Option) *WebhookBackend {
 	severities := make(map[string]bool, len(config.Events))
 	for _, s := range config.Events {
 		severities[strings.ToLower(s)] = true
@@ -371,17 +475,22 @@ func NewWebhookBackend(config WebhookConfig, logger *log.Logger) *WebhookBackend
 		maxRetries = 3
 	}
 
+	// Config supplies the defaults for timeout and retries; explicit caller options override them.
+	opts = append([]Option{WithTimeout(timeout), WithRetry(maxRetries, 0)}, opts...)
+
 	return &WebhookBackend{
 		config:     config,
 		severities: severities,
 		timeout:    timeout,
 		maxRetries: maxRetries,
 		logger:     logger,
+		snd:        newSender(opts...),
 	}
 }
 
+// Name identifies the destination without userinfo, query string or fragment.
 func (w *WebhookBackend) Name() string {
-	return "webhook:" + w.config.Endpoint
+	return "webhook:" + redactRawURL(w.config.Endpoint)
 }
 
 func (w *WebhookBackend) IsEnabled() bool {
@@ -389,20 +498,17 @@ func (w *WebhookBackend) IsEnabled() bool {
 }
 
 // Send formats the event as JSON and dispatches it if it passes the severity filter.
-// Real HTTP dispatch will be added later; for now it formats and returns nil.
-func (w *WebhookBackend) Send(_ context.Context, event Event) error {
+func (w *WebhookBackend) Send(ctx context.Context, event Event) error {
 	// Filter by severity before dispatch
 	if !w.matchesSeverity(event.Severity) {
 		return nil // Event filtered out, not an error
 	}
 
-	_, err := FormatWebhook(event)
+	body, err := FormatWebhook(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: w.Name(), Cause: err}
 	}
-
-	// Real HTTP dispatch with timeout and retries will be added later.
-	return nil
+	return w.snd.post(ctx, w.config.Endpoint, nil, body)
 }
 
 // matchesSeverity checks if the event severity matches the configured severity filter.
