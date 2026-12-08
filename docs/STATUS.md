@@ -1,0 +1,111 @@
+# TitanOps Feature Status
+
+Last reviewed: 2026-12-08, by reading the code of each repository (see [portfolio-review-2026-12.md](portfolio-review-2026-12.md)).
+
+This page says what each part of the portfolio does **today**. The vision in the README stays. This page keeps the vision and the current state apart so nobody installs an unfinished feature and trusts it.
+
+## Legend
+
+| Label | Meaning | Evidence required |
+|---|---|---|
+| 🟢 **Measured** | It ran, and there is a result you can reproduce | A documented method and numbers |
+| 🟡 **Built** | The code exists and has unit tests, but it has not been shown to work end to end on a real cluster | Source in the repo |
+| ⚪ **Planned** | On the roadmap, not implemented (or a stub) | A roadmap entry or issue |
+
+Rules for keeping this page honest:
+
+1. A feature moves from Planned to Built when working code is merged, and from Built to Measured when a reproducible end-to-end run is documented.
+2. A stub that reports success counts as Planned, not Built.
+3. Update this page in the same pull request that changes the status.
+
+## Safety note
+
+Several modules can change a cluster (cordon nodes, delete pods, create NetworkPolicies, write Secrets). Until the guardrails below are Built, run them against test clusters only, and prefer observe-only or dry-run settings where they exist:
+
+- action guardrails (protected namespaces, rate limits, cooldowns, eviction API, approval mode)
+- authentication on the gateway and on module ingestion endpoints
+- least-privilege RBAC
+
+## Platform (this repository)
+
+| Capability | Status | Notes |
+|---|---|---|
+| Module/Kernel contract, lifecycle, panic isolation | 🟡 Built | `shared/titanops-platform`, unit and property tests pass |
+| Event schema (protobuf) | 🟡 Built | `proto/` |
+| Correlation engine library | 🟡 Built | Not yet fed events by `cmd/titanops` |
+| Correlation running in the platform binary | ⚪ Planned | `cmd/titanops/main.go` creates the engine but nothing calls `Ingest` |
+| REST gateway | 🟡 Built | In-memory stores; module health is seeded, not read from the kernel; no authentication |
+| Dashboard | 🟡 Built | Polls the gateway; shows seeded health |
+| Export to Prometheus, OTLP, Splunk, Dynatrace, webhooks | ⚪ Planned | Library exists in `shared/titanops-export`; the platform binary wires placeholder backends |
+| Autonomous action executor | ⚪ Planned | Production executor is a no-op; dry-run executor logs only |
+| Local ONNX inference | ⚪ Planned | `shared/titanops-ai` returns the mean of the input features (a placeholder), not a model score |
+| Cloud AI backends (Gemini, Bedrock, Vertex) | ⚪ Planned | |
+| NATS event bus | ⚪ Planned | Events are dispatched in-process; the Helm chart includes a NATS deployment but no code connects to it |
+| Umbrella Helm chart | 🟡 Built | Images referenced by the chart are not published yet |
+| Grafana dashboards | ⚪ Planned | |
+
+## Modules
+
+### Earthworm 🪱 (Health)
+
+| Capability | Status | Notes |
+|---|---|---|
+| Heartbeat/lease monitoring server, anomaly thresholds, visualizer | 🟡 Built | Standalone repo; runs on simulated data |
+| eBPF probes (C sources) | 🟡 Built | Sources exist; the loader does not load them yet |
+| Loading and reading eBPF programs | ⚪ Planned | `BPFLoader.Load()` validates the kernel and returns |
+| Remediation (cordon, pod restart) | 🟡 Built | Lives in `modules/earthworm` here, not in the standalone repo. No guardrails yet. Not functional inside `cmd/titanops` because the Kubernetes client is not set |
+| ONNX anomaly model | ⚪ Planned | |
+
+### Tlapix 🦡 (Certificates)
+
+| Capability | Status | Notes |
+|---|---|---|
+| Analyzer rules, shadow-certificate logic, expiry prediction (rule-based) | 🟡 Built | Library crates with tests; not run by the daemon |
+| eBPF TLS certificate classifiers | 🟡 Built | Cannot see TLS 1.3 certificates (encrypted); IPv4 only; not loaded by userspace yet |
+| Daemon wiring (collector, analyzer, executor) | ⚪ Planned | Services log and wait |
+| ACME renewal | ⚪ Planned | Challenge is not solved and the new key is not kept |
+| Persistent storage and audit trail | ⚪ Planned | The daemon uses in-memory storage |
+| Kubernetes inventory | ⚪ Planned | |
+| ONNX model | ⚪ Planned | Optional feature flag; inference is a TODO |
+
+### eBeeControl 🐝 (Threat detection)
+
+| Capability | Status | Notes |
+|---|---|---|
+| Rule-based threat classifier, response planner | 🟡 Built | TypeScript repo and Go port in `modules/ebeecontrol` |
+| Honeytoken Secret deployment | 🟡 Built | Secrets are created; they are not mounted where Tetragon watches |
+| Pod isolation (NetworkPolicy) | ⚪ Planned | The TypeScript code selects only StatefulSet pods in `default`; the Go port is a no-op |
+| Live Tetragon event stream | ⚪ Planned | The client is simulated |
+| Automatic response path wired into the running agent | ⚪ Planned | |
+| ML classifier and training | ⚪ Planned | The "trainer" produces simulated accuracy |
+
+### Quack 🦆 (Scheduling)
+
+| Capability | Status | Notes |
+|---|---|---|
+| sched_ext scheduler with cgroup priority map | 🟡 Built | Requires Linux 6.12+ |
+| Priority improvement under CPU contention | 🟢 Measured (author's run) | Reported on EKS with a custom kernel; the method (manual pinning versus the AI service) is being confirmed |
+| Decision engine and safety controller (cooldown, rate limit, stale-data safe mode) | 🟡 Built | |
+| AI decision applied to the scheduler | ⚪ Planned | The updater logs the write; cgroup IDs do not yet match the kernel's |
+| Scheduler metrics from BPF maps | ⚪ Planned | Reader returns empty data |
+| ONNX scoring | ⚪ Planned | Current scorer is a weighted rule set; Splunk AITK mode is optional |
+
+### OllinAI 🔮 (Change intelligence)
+
+| Capability | Status | Notes |
+|---|---|---|
+| Deployment and incident webhook ingestion, risk scoring, DORA metrics | 🟡 Built | Separate repo; Next.js and AWS Lambda, not Go |
+| Dashboard pages | 🟡 Built | Some pages use sample data |
+| CI/CD supply-chain agent (eBPF) | 🟡 Built | Prototype |
+| Platform adapter (`modules/ollinai`) | ⚪ Planned | Calls two API routes that the OllinAI service does not expose yet |
+| Native PagerDuty/GitHub integrations, billing, SSO | ⚪ Planned | |
+
+## Related project
+
+[Lactifluus / db-sensor-operator](https://github.com/mercadoalex/db-sensor-operator) is a separate operator for database change-stream observability. It is not part of the platform; an event integration is under consideration.
+
+## Known gaps outside feature status
+
+- No LICENSE file in this repository, although the README says MIT.
+- No authentication on the gateway.
+- CI runs build, vet and test only; no vulnerability or secret scanning yet.

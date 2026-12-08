@@ -8,6 +8,11 @@
 
 TitanOps is a platform of autonomous, eBPF-powered modules that plug into your existing observability stack and add capabilities no single tool can provide: kernel-level health monitoring, autonomous certificate management, deception-based threat detection, AI-driven CPU scheduling, and deployment risk intelligence — all correlated in real time.
 
+> [!NOTE]
+> **Project status: early development, not production ready.** The text below describes the target design. Each capability is labeled by what exists today:
+> 🟢 **Measured** (ran, reproducible result) · 🟡 **Built** (code and tests exist, not yet proven end to end on a real cluster) · ⚪ **Planned** (roadmap, not implemented).
+> See [docs/STATUS.md](docs/STATUS.md) for the per-feature breakdown. Several modules can change a cluster, so use test clusters and observe-only settings until the guardrails listed there are built.
+
 ---
 
 ## Mission
@@ -29,12 +34,23 @@ eBPF (kernel observation) → AI (analysis/decision) → Autonomous Action
 - **Act** autonomously — cordon nodes, renew certs, isolate pods, rebalance CPU
 - **Export** to whatever backend you already use — Prometheus, Datadog, Splunk, Grafana
 
+*This is the target design. Today most modules observe and decide with rules, and autonomous actions are not yet guarded or fully wired (⚪ Planned in [STATUS](docs/STATUS.md)).*
+
 ---
 
 ## The Portfolio
 
-| Module | Domain | What It Does | Tech | Status |
-|--------|--------|-------------|------|--------|
+| Module | Domain | What It Does (target) | Tech today | Where it stands |
+|--------|--------|-----------------------|------------|-----------------|
+| [**Earthworm**](https://github.com/mercadoalex/earthworm) 🪱 | Health | K8s cluster heartbeat monitoring via eBPF, anomaly detection & auto-remediation | Go · C eBPF sources · React UI (ONNX ⚪) | 🟡 Prototype: simulated data; eBPF loading and guarded remediation are ⚪ Planned |
+| [**Tlapix**](https://github.com/mercadoalex/tlapix) 🦡 | Security | Autonomous TLS certificate lifecycle guardian — detect shadow certs, predict expiry, auto-renew | Rust · Aya (ONNX Runtime ⚪) | 🟡 Prototype: analysis libraries built; daemon wiring and ACME renewal are ⚪ Planned |
+| [**eBeeControl**](https://github.com/mercadoalex/ebeecontrol) 🐝 | Threat | Autonomous deception engine — honeytokens, threat classification, pod isolation | TypeScript (Go port in `modules/ebeecontrol`) · Tetragon | 🟡 Prototype: rule-based classifier and deployer built; live Tetragon and isolation are ⚪ Planned |
+| [**Quack**](https://github.com/mercadoalex/quack) 🦆 | Performance | AI-powered container CPU scheduling via sched_ext | Go · C (sched_ext) · Splunk AITK optional (ONNX ⚪) | 🟢 Scheduler benchmark reported by the author; AI-driven actuation is ⚪ Planned. Needs Linux 6.12+ |
+| [**OllinAI**](https://github.com/mercadoalex/OllinAI-) 🔮 | Change Intelligence | Deployment risk scoring, DORA metrics, incident correlation, CI/CD supply chain security | TypeScript (Next.js) · AWS Lambda · Rust agent · Go adapter here | 🚧 Under construction: ingestion and scoring built; platform adapter is ⚪ Planned |
+
+Related project (not part of the platform): [Lactifluus / db-sensor-operator](https://github.com/mercadoalex/db-sensor-operator), database change-stream observability for PostgreSQL.
+
+--------|--------|-------------|------|--------|
 | [**Earthworm**](https://github.com/mercadoalex/earthworm) 🪱 | Health | K8s cluster heartbeat monitoring via eBPF, anomaly detection & auto-remediation | Go · cilium/ebpf · ONNX | ✅ Active |
 | [**Tlapix**](https://github.com/mercadoalex/tlapix) 🦡 | Security | Autonomous TLS certificate lifecycle guardian — detect shadow certs, predict expiry, auto-renew | Rust · Aya · ONNX Runtime | ✅ Active |
 | [**eBeeControl**](https://github.com/mercadoalex/ebeecontrol) 🐝 | Threat | Autonomous deception engine — honeytokens, threat classification, pod isolation | Go · Tetragon · titanops-ai | ✅ Active |
@@ -122,19 +138,19 @@ Kernel eBPF → Userspace Decode → Local AI Inference → Decision → Action
 
 ### Platform Components
 
-| Component | Purpose | Tech |
-|-----------|---------|------|
-| `cmd/titanops` | Platform entry point — creates kernel, registers modules, starts all | Go |
-| `shared/titanops-platform` | Module/Kernel contract + RuntimeKernel implementation | Go |
-| `correlation/` | Cross-module event correlation, confidence scoring, auto-actions | Go, NATS, Protobuf |
-| `gateway/` | REST API serving decisions, actions, audit trail | Go, net/http |
-| `dashboard/` | Autonomous operations command center | React 18, TypeScript, Vite 5 |
-| `shared/titanops-ai` | ONNX inference + pluggable cloud backends (Gemini, Bedrock, Vertex) | Go |
-| `shared/titanops-k8s` | Common K8s client, secret reading, pod operations | Go |
-| `shared/titanops-export` | Fan-out export: Prometheus, OTLP, Splunk HEC, Dynatrace, webhooks | Go |
-| `shared/titanops-config` | Unified config loading, validation, hot reload | Go |
-| `helm/titanops` | Umbrella Helm chart — one install for the full platform | Helm 3 |
-| NATS event bus | In-cluster pub/sub (~15MB RAM), JetStream optional | NATS |
+| Component | Purpose | Tech | Status |
+|-----------|---------|------|--------|
+| `cmd/titanops` | Platform entry point — creates kernel, registers modules, starts all | Go | 🟡 Built (correlation not yet fed; exporters and executor are placeholders) |
+| `shared/titanops-platform` | Module/Kernel contract + RuntimeKernel implementation | Go | 🟡 Built |
+| `correlation/` | Cross-module event correlation, confidence scoring, auto-actions | Go, Protobuf | 🟡 Built as a library |
+| `gateway/` | REST API serving decisions, actions, audit trail | Go, net/http | 🟡 Built (no authentication; seeded health) |
+| `dashboard/` | Autonomous operations command center | React 18, TypeScript, Vite 5 | 🟡 Built |
+| `shared/titanops-ai` | ONNX inference + pluggable cloud backends (Gemini, Bedrock, Vertex) | Go | ⚪ Planned (placeholder scoring today) |
+| `shared/titanops-k8s` | Common K8s client, secret reading, pod operations | Go | 🟡 Built |
+| `shared/titanops-export` | Fan-out export: Prometheus, OTLP, Splunk HEC, Dynatrace, webhooks | Go | 🟡 Built as a library; not wired in `cmd/titanops` |
+| `shared/titanops-config` | Unified config loading, validation, hot reload | Go | 🟡 Built |
+| `helm/titanops` | Umbrella Helm chart — one install for the full platform | Helm 3 | 🟡 Built (images not published yet) |
+| NATS event bus | In-cluster pub/sub (~15MB RAM), JetStream optional | NATS | ⚪ Planned (events are in-process today) |
 
 ### AI Strategy: Local-First, Cloud-Optional
 
@@ -146,11 +162,15 @@ Kernel eBPF → Userspace Decode → Local AI Inference → Decision → Action
 
 The hot path (inference → decision → action) **never** depends on network calls. Cloud is only for offline training and optional enrichment.
 
+> ⚪ **Planned.** Today `shared/titanops-ai` is a placeholder that scores by averaging the input features, and modules fall back to threshold rules. Do not treat its scores as model output.
+
 ---
 
 ## Language Strategy
 
 **Target: Go everywhere except Rust where eBPF demands it, TypeScript only for the dashboard.**
+
+> Today eBeeControl and OllinAI are TypeScript, and Tlapix is Rust. The Go versions of eBeeControl and OllinAI in `modules/` are ports or adapters. Moving to the target is tracked in [the portfolio review](docs/portfolio-review-2026-12.md).
 
 | Layer | Language | Rationale |
 |-------|----------|-----------|
@@ -196,6 +216,8 @@ The correlation of signals across kernel health, certificate security, deception
 
 ## Comparison
 
+> ⚠️ **Under review.** The "TitanOps" column describes the target design (see [STATUS](docs/STATUS.md)), and the competitor columns have not yet been checked against current vendor documentation. Several of those products ship eBPF-based features. Treat this table as a draft until sources are added.
+
 | Capability | Datadog | Grafana | Splunk | Falco | **TitanOps** |
 |------------|---------|---------|--------|-------|-------------|
 | eBPF kernel observation | ❌ | ❌ | ❌ | ✅ | ✅ |
@@ -214,6 +236,8 @@ The correlation of signals across kernel health, certificate security, deception
 ---
 
 ## Quick Start
+
+> ⚪ **Not yet installable end to end.** The umbrella chart references images that are not published, and not all modules have working charts. The commands below show the intended interface.
 
 ```bash
 # Install the full platform (modules are toggleable)
@@ -305,6 +329,8 @@ titanops/
 
 | Document | Description |
 |----------|-------------|
+| [Feature Status](docs/STATUS.md) | What is Measured, Built, or Planned today |
+| [Portfolio Review (2026-12)](docs/portfolio-review-2026-12.md) | Architecture, security, and product-fit review of all modules |
 | [Platform Integration Plan](docs/platform-integration-plan.md) | Full strategic plan, phases, integrations, AI/ML strategy |
 | [Engineering Standards](docs/engineering-standards.md) | Code patterns, testing strategy, quality bar (inspired by Cilium, CockroachDB, NATS) |
 | [Landscape Overview](docs/landscape-overview.md) | Visual architecture diagram with Mermaid charts |
@@ -314,7 +340,7 @@ titanops/
 
 ## Contributing
 
-1. All backend modules live in this monorepo under `modules/`
+1. `modules/` currently holds Go adapters and ports. Each module's canonical agent is moving to (or staying in) its own repository, with this repo owning the platform, protocol, and integration. Do not add features to both copies.
 2. Platform-level work (correlation, gateway, dashboard, shared libs) lives here
 3. Run `go test -race ./...` before submitting PRs
 4. Property-based tests are mandatory for correctness-critical code
@@ -325,7 +351,7 @@ titanops/
 
 ## License
 
-MIT
+The README has stated MIT; a `LICENSE` file has not been added yet. The license for each component, and the open-core boundary, are being decided (see [portfolio review](docs/portfolio-review-2026-12.md#55-business-model-and-licensing)).
 
 ---
 
