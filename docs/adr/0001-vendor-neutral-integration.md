@@ -111,8 +111,10 @@ Costs and risks:
 
 ## Open questions
 
-- Where do the first dashboards run: in the cluster, or in OllinAI's hosted app? This decides the
-  neutral store (in-cluster storage versus OllinAI's database) and the dashboard auth model.
+- ~~Where do the first dashboards run?~~ **Decided: in the cluster first.** Reasons: incident and
+  action data stays with the customer, the gateway already has sign-in, roles and an audit trail,
+  and approvals sit next to the executor. OllinAI becomes an optional multi-cluster view later, fed
+  by the signed webhook sink, after its tenancy, rate-limiting and CSP work is done.
 - Is gRPC OTLP needed, or is OTLP/HTTP enough? The decision above assumes HTTP only.
 - Retention and tenant boundaries for the neutral store.
 
