@@ -64,9 +64,14 @@ go run . -registry ../registry.yaml -matrix -channel head
 
 # Platform smoke test (mock mode)
 cd ../../cmd/titanops && go build -o /tmp/titanops .
-TITANOPS_MODE=mock TITANOPS_HTTP_ADDR=127.0.0.1:18080 /tmp/titanops &
+# The gateway refuses to start without auth. For a local run, disable it (loopback only):
+TITANOPS_MODE=mock TITANOPS_GATEWAY_AUTH=disabled TITANOPS_HTTP_ADDR=127.0.0.1:18080 /tmp/titanops &
 curl -s http://127.0.0.1:18080/api/info
 ```
+
+The nightly smoke test does not disable auth. It generates a throwaway viewer token, checks that a
+request without a token and one with a wrong token both get `401`, then calls each route with the
+token. See [gateway-auth](gateway-auth.md).
 
 ## Enabling the kind stage
 
