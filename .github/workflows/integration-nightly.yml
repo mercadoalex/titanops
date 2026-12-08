@@ -1,0 +1,254 @@
+# Nightly integration build (the "Istio release-builder" pattern from docs/multi-repo-integration.md).
+#
+# Stages
+#   plan      validate integration/registry.yaml and produce the module matrix
+#   platform  build and test this repository, lint and render the umbrella Helm chart,
+#             and smoke-test the platform binary in mock mode
+#   modules   check out every registry module at its pinned commit and run its commands
+#   kind      end-to-end install on a kind cluster (disabled until images exist)
+#   summary   one table of results
+#
+# Channels
+#   pinned (default for the schedule)  tests the exact commits listed in the registry
+#   head   (manual run)                tests each module's branch tip, to see drift before bumping a pin
+#
+# Modules with `gate: false` in the registry are advisory: they report in the summary but do not fail the run.
+name: Integration (nightly)
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "pinned = registry commits, head = branch tips"
+        type: choice
+        options: [pinned, head]
+        default: pinned
+
+permissions: {}
+
+concurrency:
+  group: integration-nightly
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Validate registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      channel: ${{ steps.matrix.outputs.channel }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: integration/validator/go.sum
+
+      - name: Test the validator
+        run: cd integration/validator && go vet ./... && go test ./...
+
+      - name: Validate registry and build the matrix
+        id: matrix
+        env:
+          CHANNEL: ${{ inputs.channel || 'pinned' }}
+        run: |
+          set -euo pipefail
+          cd integration/validator
+          go run . -registry ../registry.yaml
+          matrix=$(go run . -registry ../registry.yaml -matrix -channel "$CHANNEL")
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  platform:
+    name: Platform build, chart, smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: plan
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+
+      - name: Build, vet, test every workspace module
+        run: |
+          set -euo pipefail
+          for mod in $(grep -E '^\s*\./' go.work | tr -d '\t '); do
+            echo "::group::$mod"
+            (cd "$mod" && go build ./... && go vet ./... && go test -race -timeout 180s ./...)
+            echo "::endgroup::"
+          done
+
+      - uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+
+      - name: Lint and render the umbrella chart
+        run: |
+          set -euo pipefail
+          helm dependency update helm/titanops
+          helm lint helm/titanops --strict
+          helm template nightly helm/titanops > rendered.yaml
+          echo "Rendered $(grep -c '^kind:' rendered.yaml) objects"
+
+      # What this checks: the platform binary starts, enforces gateway auth, serves its HTTP routes,
+      # and shuts down. What it does not check: that correlation is fed, that exporters send, or
+      # that module health is real. Gateway health is seeded today (see docs/STATUS.md), so the
+      # test asserts status codes and JSON validity only.
+      - name: Smoke test the platform binary (mock mode)
+        run: |
+          set -euo pipefail
+          (cd cmd/titanops && go build -o "$RUNNER_TEMP/titanops" .)
+          # One throwaway viewer token; the gateway stores only its SHA-256.
+          TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          HASH=$(printf %s "$TOKEN" | sha256sum | cut -d' ' -f1)
+          echo "::add-mask::$TOKEN"
+          export TITANOPS_GATEWAY_TOKENS="[{\"id\":\"nightly\",\"role\":\"viewer\",\"sha256\":\"$HASH\"}]"
+          TITANOPS_MODE=mock TITANOPS_HTTP_ADDR=127.0.0.1:18080 "$RUNNER_TEMP/titanops" > "$RUNNER_TEMP/titanops.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:18080/healthz > /dev/null && break
+            sleep 1
+          done
+          fail=0
+          # Auth must be enforced: no token and a wrong token are both rejected.
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/api/info)
+          if [ "$code" != "401" ]; then echo "FAIL /api/info without a token -> $code (want 401)"; fail=1; else echo "ok   /api/info without token -> 401"; fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer wrong" http://127.0.0.1:18080/api/info)
+          if [ "$code" != "401" ]; then echo "FAIL /api/info with a wrong token -> $code (want 401)"; fail=1; else echo "ok   /api/info with wrong token -> 401"; fi
+          for path in /healthz /api/info /api/health /api/modules/health /api/actions /api/correlations; do
+            code=$(curl -s -o "$RUNNER_TEMP/body" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:18080$path")
+            if [ "$code" != "200" ]; then echo "FAIL $path -> $code"; fail=1; continue; fi
+            if [ "$path" != "/healthz" ]; then
+              python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$RUNNER_TEMP/body" || { echo "FAIL $path returned invalid JSON"; fail=1; continue; }
+            fi
+            echo "ok   $path"
+          done
+          kill -TERM "$pid"
+          wait "$pid" || true
+          if [ "$fail" -ne 0 ]; then echo "--- platform log ---"; cat "$RUNNER_TEMP/titanops.log"; fi
+          exit "$fail"
+
+  modules:
+    name: Module ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: plan
+    # Advisory modules (gate: false) report a failed job but do not fail the workflow.
+    continue-on-error: ${{ !matrix.gate }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Check out ${{ matrix.repo }} at ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+
+      - name: Record the commit tested
+        run: echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - if: ${{ matrix.toolchain == 'go' }}
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: ${{ matrix.go_version_file }}
+
+      - if: ${{ matrix.toolchain == 'node' }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node_version }}
+
+      - if: ${{ matrix.toolchain == 'rust' }}
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - name: Run module commands
+        env:
+          COMMANDS: ${{ matrix.commands }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r cmd; do
+            [ -z "$cmd" ] && continue
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done <<< "$COMMANDS"
+
+  kind:
+    name: kind end-to-end (disabled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [plan, platform]
+    # Enable by setting the repository variable TITANOPS_KIND_ENABLED=true, after the prerequisites
+    # in docs/integration-nightly.md exist. Until then this job is skipped.
+    if: ${{ vars.TITANOPS_KIND_ENABLED == 'true' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Prerequisites not met
+        run: |
+          echo "::error::The kind end-to-end stage is not implemented yet. See docs/integration-nightly.md ('Enabling the kind stage'). Unset TITANOPS_KIND_ENABLED to skip it."
+          exit 1
+
+  summary:
+    name: Summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs: [plan, platform, modules, kind]
+    permissions:
+      contents: read
+    steps:
+      - name: Write results
+        env:
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          PLAN: ${{ needs.plan.result }}
+          PLATFORM: ${{ needs.platform.result }}
+          MODULES: ${{ needs.modules.result }}
+          KIND: ${{ needs.kind.result }}
+        run: |
+          {
+            echo "## Integration nightly (channel: ${CHANNEL:-unknown})"
+            echo
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Registry | $PLAN |"
+            echo "| Platform | $PLATFORM |"
+            echo "| Modules (gated modules only affect this result) | $MODULES |"
+            echo "| kind end-to-end | $KIND |"
+            echo
+            echo "Advisory modules (\`gate: false\`) can show a failed job here while the run stays green."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if a required stage failed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          PLATFORM: ${{ needs.platform.result }}
+          MODULES: ${{ needs.modules.result }}
+          KIND: ${{ needs.kind.result }}
+        run: |
+          for r in "$PLAN" "$PLATFORM" "$MODULES" "$KIND"; do
+            if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then
+              echo "::error::A required stage ended with: $r"
+              exit 1
+            fi
+          done

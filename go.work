@@ -5,6 +5,7 @@ use (
 	./correlation
 	./eval/runner
 	./gateway
+	./integration/validator
 	./modules/earthworm
 	./modules/ebeecontrol
 	./modules/ollinai

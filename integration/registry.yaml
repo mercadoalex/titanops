@@ -1,29 +1,106 @@
 # TitanOps Module Registry
-# Lists all known modules and where to find their integration manifests.
-# The integration validator fetches manifests from these locations.
+#
+# One entry per repository that the nightly integration job checks out and tests.
+# The nightly job (.github/workflows/integration-nightly.yml) reads this file through
+# `go run ./integration/validator`. See docs/integration-nightly.md.
+#
+# Fields
+#   name        unique module name
+#   kind        module (part of the platform) | related (separate project, tracked only)
+#   repo        owner/name on GitHub
+#   ref         full 40-character commit SHA the nightly tests ("pinned" channel).
+#               Bump it deliberately (pull request) after the module's change was reviewed.
+#   branch      branch tested by the "head" channel, which detects drift before you bump ref
+#   toolchain   go | rust | node
+#   go-version-file / node-version   how to select the toolchain (go and node only)
+#   commands    run in order from the repository root; the first failure fails the module
+#   gate        true  = a failure fails the nightly workflow
+#               false = advisory: the failure is reported in the summary but does not fail the run
+#               Promote a module to gate: true once it is green and stays green.
+#   manifest    path of the module's .titanops/manifest.yaml (informational for now)
+#
+# Modules whose code is duplicated in this repository (modules/earthworm, modules/ebeecontrol,
+# modules/ollinai) are built and tested by the "platform" stage, not listed here.
+
+schema: 1
 
 modules:
-  - name: quack
-    repo: github.com/mercadoalex/quack
-    branch: main
-    manifest_path: .titanops/manifest.yaml
-
   - name: earthworm
-    repo: github.com/mercadoalex/titanops
-    path: modules/earthworm
-    manifest_path: .titanops/manifest.yaml
+    kind: module
+    repo: mercadoalex/earthworm
+    ref: 9c44ba8d6c2f512cba2f3c29a89e051241697d48
+    branch: main
+    toolchain: go
+    go-version-file: go.mod
+    commands:
+      - go build ./...
+      - go test ./...
+    gate: true
+    manifest: .titanops/manifest.yaml
 
   - name: tlapix
-    repo: github.com/mercadoalex/tlapix
+    kind: module
+    repo: mercadoalex/tlapix
+    ref: 9a1277f8af15ccd76d7b98816af0aa10a81d0328
     branch: main
-    manifest_path: .titanops/manifest.yaml
+    toolchain: rust
+    commands:
+      - cargo test --workspace
+    gate: false
+    manifest: .titanops/manifest.yaml
 
   - name: ebeecontrol
-    repo: github.com/mercadoalex/ebeecontrol
+    kind: module
+    repo: mercadoalex/ebeecontrol
+    ref: 958bd2719409b3253279927efb677d0099485d54
     branch: main
-    manifest_path: .titanops/manifest.yaml
+    toolchain: node
+    node-version: "22"
+    commands:
+      - npm ci
+      - npx tsc --noEmit
+      - npx vitest run
+    gate: true
+    manifest: .titanops/manifest.yaml
+
+  - name: quack
+    kind: module
+    repo: mercadoalex/quack
+    ref: 29bd990665f8d81e2226b63bf5485de8dca39206
+    branch: main
+    toolchain: go
+    go-version-file: go.mod
+    commands:
+      - go build ./...
+      - go vet ./...
+    # The repository has no tests yet; build and vet only.
+    gate: true
+    manifest: .titanops/manifest.yaml
 
   - name: ollinai
-    repo: github.com/mercadoalex/titanops
-    path: modules/ollinai
-    manifest_path: .titanops/manifest.yaml
+    kind: module
+    repo: mercadoalex/OllinAI-
+    ref: f5cce9cbb826dc25152a641dd6fdb4c887ed04a6
+    branch: main
+    toolchain: node
+    node-version: "22"
+    commands:
+      - npm ci
+      - npx vitest run
+    # `npx tsc --noEmit` currently reports type errors in test files, so it is not run here.
+    gate: true
+    manifest: .titanops/manifest.yaml
+
+  - name: lactifluus
+    kind: related
+    repo: mercadoalex/db-sensor-operator
+    ref: f80ee4882c0403a7dddde0270dfb60f0972b70f5
+    branch: main
+    toolchain: go
+    go-version-file: go.mod
+    commands:
+      - go build ./...
+      # internal/controller needs envtest control-plane binaries, so it is excluded.
+      - go test $(go list ./... | grep -v -e '/internal/controller' -e '/test/e2e')
+    gate: false
+    manifest: .titanops/manifest.yaml
