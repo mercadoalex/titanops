@@ -42,4 +42,15 @@ type PodInfo struct {
 	Status string
 	// Labels contains the pod's labels.
 	Labels map[string]string
+	// OwnerKind is the kind of the pod's controller (for example ReplicaSet,
+	// StatefulSet, DaemonSet, Job). It is empty for pods with no controller.
+	OwnerKind string
+}
+
+// NodeInspector is an optional capability of a Client. Callers that need to
+// avoid touching control-plane nodes should type-assert for it and fail closed
+// when the client does not provide it.
+type NodeInspector interface {
+	// IsControlPlane reports whether the node carries a control-plane or master role label.
+	IsControlPlane(ctx context.Context, nodeName string) (bool, error)
 }

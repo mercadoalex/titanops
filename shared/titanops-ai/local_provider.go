@@ -131,6 +131,9 @@ func (lp *LocalProvider) Predict(ctx context.Context, req PredictRequest) (Predi
 			"anomaly": score,
 			"normal":  1.0 - score,
 		},
+		// ONNXSession.Run is a placeholder (mean of the features), not a model.
+		// Remove this flag only when a real ONNX Runtime session replaces it.
+		Simulated: true,
 	}, nil
 }
 

@@ -64,6 +64,9 @@ func (m *mockPropEmitter) Emit(_ context.Context, event export.Event) error {
 }
 
 // mockPropK8s implements k8s.Client for property tests.
+// IsControlPlane implements k8s.NodeInspector (property tests never use control-plane nodes).
+func (m *mockPropK8s) IsControlPlane(_ context.Context, _ string) (bool, error) { return false, nil }
+
 type mockPropK8s struct {
 	pods []k8s.PodInfo
 }
@@ -98,7 +101,7 @@ func TestProperty16_ThresholdBasedRemediation(t *testing.T) {
 		emitter := &mockPropEmitter{}
 		k8sClient := &mockPropK8s{
 			pods: []k8s.PodInfo{
-				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running"},
+				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running", OwnerKind: "ReplicaSet"},
 			},
 		}
 
@@ -106,6 +109,7 @@ func TestProperty16_ThresholdBasedRemediation(t *testing.T) {
 			Threshold:      threshold,
 			NodeID:         heartbeat.NodeID,
 			RuleThresholds: DefaultRuleThresholds(),
+			Mode:           ModeEnforce,
 		}
 		agent, err := NewAgent(cfg, provider, emitter, k8sClient)
 		if err != nil {
@@ -149,7 +153,7 @@ func TestProperty17_ActionEventFieldCompleteness(t *testing.T) {
 		emitter := &mockPropEmitter{}
 		k8sClient := &mockPropK8s{
 			pods: []k8s.PodInfo{
-				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running"},
+				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running", OwnerKind: "ReplicaSet"},
 			},
 		}
 
@@ -157,6 +161,7 @@ func TestProperty17_ActionEventFieldCompleteness(t *testing.T) {
 			Threshold:      0.75,
 			NodeID:         heartbeat.NodeID,
 			RuleThresholds: DefaultRuleThresholds(),
+			Mode:           ModeEnforce,
 		}
 		agent, err := NewAgent(cfg, provider, emitter, k8sClient)
 		if err != nil {
@@ -295,7 +300,7 @@ func TestProperty18_ModelFailure_RuleBasedFallback(t *testing.T) {
 		emitter := &mockPropEmitter{}
 		k8sClient := &mockPropK8s{
 			pods: []k8s.PodInfo{
-				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running"},
+				{Name: "pod-1", Namespace: "default", NodeName: heartbeat.NodeID, Status: "Running", OwnerKind: "ReplicaSet"},
 			},
 		}
 
@@ -303,6 +308,7 @@ func TestProperty18_ModelFailure_RuleBasedFallback(t *testing.T) {
 			Threshold:      0.75, // Rule-based detection produces scores ≥ 0.75.
 			NodeID:         heartbeat.NodeID,
 			RuleThresholds: DefaultRuleThresholds(),
+			Mode:           ModeEnforce,
 		}
 		agent, err := NewAgent(cfg, provider, emitter, k8sClient)
 		if err != nil {

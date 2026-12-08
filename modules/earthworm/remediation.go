@@ -20,10 +20,19 @@ type ActionResult struct {
 	Confidence float64
 	// Heartbeat is the signal that triggered the anomaly detection.
 	Heartbeat HeartbeatSignal
-	// Timestamp is when the action was executed.
+	// Timestamp is when the decision was made.
 	Timestamp time.Time
 	// WasRuleBased indicates whether rule-based fallback was used instead of AI.
 	WasRuleBased bool
+	// Mode is the agent mode when the decision was made.
+	Mode Mode
+	// Outcome says whether the action was recommended, skipped, or executed.
+	// Only OutcomeExecuted means the cluster changed.
+	Outcome Outcome
+	// Reason explains a recommended or skipped outcome.
+	Reason string
+	// Targets lists what an executed action changed (for example "node/n1", "pod/default/web-1").
+	Targets []string
 }
 
 // selectAction determines the remediation action type based on the
