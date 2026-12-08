@@ -34,9 +34,11 @@ Several modules can change a cluster (cordon nodes, delete pods, create NetworkP
 | Event schema (protobuf) | 🟡 Built | `proto/` |
 | Correlation engine library | 🟡 Built | Not yet fed events by `cmd/titanops` |
 | Correlation running in the platform binary | ⚪ Planned | `cmd/titanops/main.go` creates the engine but nothing calls `Ingest` |
-| REST gateway | 🟡 Built | In-memory stores; module health is seeded, not read from the kernel; no authentication |
+| REST gateway | 🟡 Built | In-memory stores; module health is seeded, not read from the kernel. Bearer-token authentication with viewer and operator roles ([gateway-auth](gateway-auth.md)) |
 | Dashboard | 🟡 Built | Polls the gateway; shows seeded health |
-| Export to Prometheus, OTLP, Splunk, Dynatrace, webhooks | ⚪ Planned | Library exists in `shared/titanops-export`; the platform binary wires placeholder backends |
+| Export library (OTLP, Splunk HEC, Dynatrace, Datadog, signed CloudEvents webhook) | 🟡 Built | Real HTTP transport with network rules and a conformance suite ([export-sinks](export-sinks.md)). Not run against a real vendor. Prometheus still only formats text |
+| Export in the platform binary | ⚪ Planned | `cmd/titanops` wires placeholder backends |
+| Source and Enricher interfaces, Prometheus source | 🟡 Built | `shared/titanops-context` ([sources-and-enrichers](sources-and-enrichers.md)). Nothing in the platform calls them yet. OTLP receiver is ⚪ Planned |
 | Autonomous action executor | ⚪ Planned | Production executor is a no-op; dry-run executor logs only |
 | Local ONNX inference | ⚪ Planned | `shared/titanops-ai` returns the mean of the input features (a placeholder), not a model score |
 | Cloud AI backends (Gemini, Bedrock, Vertex) | ⚪ Planned | |
@@ -107,5 +109,4 @@ Several modules can change a cluster (cordon nodes, delete pods, create NetworkP
 ## Known gaps outside feature status
 
 - No LICENSE file in this repository, although the README says MIT.
-- No authentication on the gateway.
 - CI runs build, vet and test only; no vulnerability or secret scanning yet.
