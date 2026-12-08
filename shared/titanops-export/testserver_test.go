@@ -20,9 +20,10 @@ type recorded struct {
 // testSink is a local https server that records requests. Its status can be scripted.
 type testSink struct {
 	*httptest.Server
-	mu     sync.Mutex
-	reqs   []recorded
-	status func(n int) int // n is the 1-based request number
+	mu       sync.Mutex
+	reqs     []recorded
+	status   func(n int) int // n is the 1-based request number
+	respBody string          // written after the status line, if set
 }
 
 func newTestSink(t *testing.T) *testSink {
@@ -36,6 +37,12 @@ func newTestSink(t *testing.T) *testSink {
 		st := ts.status
 		ts.mu.Unlock()
 		w.WriteHeader(st(n))
+		ts.mu.Lock()
+		rb := ts.respBody
+		ts.mu.Unlock()
+		if rb != "" {
+			_, _ = io.WriteString(w, rb)
+		}
 	}))
 	t.Cleanup(ts.Close)
 	return ts
