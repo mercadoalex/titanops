@@ -1,5 +1,5 @@
 // Package export provides configurable telemetry export adapters
-// for Prometheus, OTLP, Splunk HEC, Dynatrace, and webhooks.
+// for Prometheus, OTLP, Splunk HEC, Dynatrace, Datadog, and webhooks.
 package export
 
 import (
@@ -31,6 +31,8 @@ type Config struct {
 	Splunk *SplunkConfig
 	// Dynatrace configures Dynatrace API export.
 	Dynatrace *DynatraceConfig
+	// Datadog configures Datadog Events API export.
+	Datadog *DatadogConfig
 	// Webhooks configures webhook destinations for event dispatch.
 	Webhooks []WebhookConfig
 }
@@ -70,6 +72,20 @@ type DynatraceConfig struct {
 	APIUrl string
 	// APIToken is the authentication token for the Dynatrace API.
 	APIToken string
+	// EntitySelector optionally associates events with Dynatrace entities
+	// (for example type("SERVICE")). Omitted from the request when empty.
+	EntitySelector string
+}
+
+// DatadogConfig holds configuration for the Datadog Events API export backend.
+type DatadogConfig struct {
+	// Enabled controls whether Datadog export is active.
+	Enabled bool
+	// APIUrl is the Datadog site URL, for example https://api.datadoghq.com or
+	// https://api.datadoghq.eu.
+	APIUrl string
+	// APIKey is the Datadog API key.
+	APIKey string
 }
 
 // WebhookConfig holds configuration for a single webhook destination.
@@ -85,6 +101,13 @@ type WebhookConfig struct {
 	// MaxRetries is the number of retry attempts on failure.
 	// Defaults to 3.
 	MaxRetries int
+	// Format selects the body: "cloudevents" (default) sends CloudEvents 1.0 structured JSON;
+	// "json" sends the legacy generic JSON object.
+	Format string
+	// SigningSecret, when set, signs every request with Standard Webhooks headers. It is base64 of
+	// 24 to 64 random bytes, optionally prefixed "whsec_". If it is set but invalid, Send fails and
+	// nothing is sent (it never falls back to unsigned).
+	SigningSecret string
 }
 
 // BufferInfo represents the buffer utilization state for a single backend.

@@ -59,3 +59,10 @@
 
 📖 For more information:
   https://github.com/mercadoalex/titanops
+
+{{- if and .Values.gateway.enabled (not .Values.gateway.auth.existingSecret) }}
+
+⚠  Gateway authentication is not configured.
+    The gateway refuses to start without tokens. Create a Secret with a JSON list of
+    {"id","role","sha256"} entries and set gateway.auth.existingSecret (docs/gateway-auth.md).
+{{- end }}

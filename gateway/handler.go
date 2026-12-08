@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// maxOverrideBodyBytes bounds the override request body.
+const maxOverrideBodyBytes = 16 << 10
+
 // handleHealth returns the health status of all TitanOps modules.
 // GET /api/health
 func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -79,16 +82,26 @@ func (g *Gateway) handleOverrides(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The operator is the authenticated caller. A client-supplied operator_id is never
+	// trusted: it may be omitted, and if present it must match the verified identity.
+	identity, ok := IdentityFrom(r.Context())
+	if !ok {
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxOverrideBodyBytes)
 	var req OverrideRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 
-	if req.OperatorID == "" {
-		http.Error(w, "operator_id is required", http.StatusBadRequest)
+	if req.OperatorID != "" && req.OperatorID != identity.ID {
+		http.Error(w, "operator_id does not match the authenticated identity", http.StatusBadRequest)
 		return
 	}
+	req.OperatorID = identity.ID
 
 	var err error
 	ctx := r.Context()

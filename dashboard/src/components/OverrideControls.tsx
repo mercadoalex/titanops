@@ -26,7 +26,6 @@ export function OverrideControls({ actionId, moduleId }: OverrideControlsProps) 
         action_id: actionId,
         module_id: moduleId,
         operation: pending,
-        operator_id: 'operator', // would come from auth in production
       });
       setSuccess(`Action ${pending}d successfully`);
       setPending(null);

@@ -3,6 +3,8 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,9 +12,41 @@ import (
 	"time"
 )
 
+// testIdentities are the callers known to the test gateway. Each token is "tok-" plus the id.
+var testIdentities = []struct {
+	id   string
+	role Role
+}{
+	{"viewer-vic", RoleViewer},
+	{"operator-alice", RoleOperator},
+	{"operator-bob", RoleOperator},
+	{"operator-carol", RoleOperator},
+	{"operator-x", RoleOperator},
+}
+
+func testAuthenticator(t *testing.T) *Authenticator {
+	t.Helper()
+	var entries []TokenEntry
+	for _, c := range testIdentities {
+		sum := sha256.Sum256([]byte("tok-" + c.id))
+		entries = append(entries, TokenEntry{ID: c.id, Role: c.role, SHA256: hex.EncodeToString(sum[:])})
+	}
+	a, err := NewAuthenticator(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// authAs sets the bearer token of a known test identity on the request.
+func authAs(req *http.Request, id string) {
+	req.Header.Set("Authorization", "Bearer tok-"+id)
+}
+
 func setupTestGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	t.Helper()
 	gw := NewGateway()
+	gw.SetAuthenticator(testAuthenticator(t))
 	mux := http.NewServeMux()
 	gw.RegisterRoutes(mux)
 	return gw, mux
@@ -22,6 +56,7 @@ func TestHealthEndpoint_ReturnsAllModules(t *testing.T) {
 	_, mux := setupTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -97,6 +132,7 @@ func TestActionsEndpoint_ReturnsRecentActions(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/actions?limit=10", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -135,6 +171,7 @@ func TestActionsEndpoint_LimitParameter(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/actions?limit=3", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -170,6 +207,7 @@ func TestOverrideApprove(t *testing.T) {
 	b, _ := json.Marshal(body)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-alice")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -223,6 +261,7 @@ func TestOverrideReject(t *testing.T) {
 	b, _ := json.Marshal(body)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-bob")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -249,6 +288,7 @@ func TestOverridePauseAndResume(t *testing.T) {
 	b, _ := json.Marshal(body)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-alice")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -269,6 +309,7 @@ func TestOverridePauseAndResume(t *testing.T) {
 	b, _ = json.Marshal(body)
 
 	req = httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-alice")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -316,6 +357,7 @@ func TestAuditTrail_RecordsActionsAndOverrides(t *testing.T) {
 	}
 	b, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-carol")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -325,6 +367,7 @@ func TestAuditTrail_RecordsActionsAndOverrides(t *testing.T) {
 
 	// Query audit trail.
 	req = httptest.NewRequest(http.MethodGet, "/api/audit", nil)
+	authAs(req, "viewer-vic")
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -404,6 +447,7 @@ func TestExplainEndpoint(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/explain/explain-1", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -439,6 +483,7 @@ func TestExplainEndpoint_NotFound(t *testing.T) {
 	_, mux := setupTestGateway(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/explain/nonexistent", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -463,6 +508,7 @@ func TestCorrelationsEndpoint(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/correlations?window=120m", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -494,6 +540,7 @@ func TestOverride_InvalidOperation(t *testing.T) {
 	b, _ := json.Marshal(body)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-x")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
@@ -502,21 +549,28 @@ func TestOverride_InvalidOperation(t *testing.T) {
 	}
 }
 
-func TestOverride_MissingOperatorID(t *testing.T) {
-	_, mux := setupTestGateway(t)
+func TestOverride_OperatorIDIsOptionalAndComesFromTheToken(t *testing.T) {
+	gw, mux := setupTestGateway(t)
+	ctx := context.Background()
+	gw.Actions().Add(ctx, AutonomousAction{ID: "act-1", Module: "earthworm", Outcome: "pending"})
 
-	body := OverrideRequest{
-		ActionID:  "act-1",
-		Operation: "approve",
-	}
-	b, _ := json.Marshal(body)
-
+	b, _ := json.Marshal(OverrideRequest{ActionID: "act-1", Operation: "approve"})
 	req := httptest.NewRequest(http.MethodPost, "/api/overrides", bytes.NewReader(b))
+	authAs(req, "operator-alice")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	found := false
+	for _, e := range gw.Audit().Query(ctx, AuditFilter{}) {
+		if e.ActionType == "approve" && e.OperatorID == "operator-alice" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("audit entry should record the authenticated identity")
 	}
 }
 
@@ -538,6 +592,7 @@ func TestAuditFilter_ByModule(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/api/audit?module=earthworm", nil)
+	authAs(req, "viewer-vic")
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 

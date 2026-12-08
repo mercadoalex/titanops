@@ -344,3 +344,23 @@ func TestAIError_ErrorWithCause(t *testing.T) {
 		t.Error("expected non-empty error string")
 	}
 }
+
+// The local provider's score is a placeholder (mean of the features), not a model.
+// It must say so, so callers never act on it as if it were a model prediction.
+func TestPredict_ScoreIsMarkedSimulated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "earthworm-anomaly.onnx"), []byte("ONNX_STUB_MODEL_DATA_FOR_TESTING_PURPOSES_ONLY"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewLocalProvider(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := p.Predict(context.Background(), PredictRequest{ModuleID: "earthworm", Features: []float32{0.9, 0.9, 0.9}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Simulated {
+		t.Fatal("LocalProvider must flag its placeholder score as Simulated until a real ONNX runtime is used")
+	}
+}

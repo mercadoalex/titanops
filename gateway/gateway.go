@@ -12,6 +12,7 @@ type Gateway struct {
 	overrides    *OverrideStore
 	correlations *CorrelationStore
 	ollinai      *OllinAIStore
+	auth         *Authenticator
 }
 
 // NewGateway creates a new Gateway with initialized stores.
@@ -33,15 +34,26 @@ func NewGateway() *Gateway {
 	}
 }
 
+// SetAuthenticator sets the authenticator that protects every route. Call it before
+// RegisterRoutes. Until it is set, every route fails closed with 503.
+func (g *Gateway) SetAuthenticator(a *Authenticator) { g.auth = a }
+
+// Protect wraps a handler so it requires at least the given role. Use it for routes
+// registered outside RegisterRoutes so they follow the same authentication rules.
+func (g *Gateway) Protect(min Role, h http.Handler) http.Handler {
+	return g.auth.Require(min, h)
+}
+
 // RegisterRoutes registers all API endpoint handlers on the given mux.
+// Reads need the viewer role; overrides need the operator role.
 func (g *Gateway) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/health", g.handleHealth)
-	mux.HandleFunc("/api/actions", g.handleActions)
-	mux.HandleFunc("/api/correlations", g.handleCorrelations)
-	mux.HandleFunc("/api/overrides", g.handleOverrides)
-	mux.HandleFunc("/api/audit", g.handleAudit)
-	mux.HandleFunc("/api/explain/", g.handleExplain)
-	mux.HandleFunc("/api/ollinai", g.handleOllinAI)
+	mux.Handle("/api/health", g.Protect(RoleViewer, http.HandlerFunc(g.handleHealth)))
+	mux.Handle("/api/actions", g.Protect(RoleViewer, http.HandlerFunc(g.handleActions)))
+	mux.Handle("/api/correlations", g.Protect(RoleViewer, http.HandlerFunc(g.handleCorrelations)))
+	mux.Handle("/api/overrides", g.Protect(RoleOperator, http.HandlerFunc(g.handleOverrides)))
+	mux.Handle("/api/audit", g.Protect(RoleViewer, http.HandlerFunc(g.handleAudit)))
+	mux.Handle("/api/explain/", g.Protect(RoleViewer, http.HandlerFunc(g.handleExplain)))
+	mux.Handle("/api/ollinai", g.Protect(RoleViewer, http.HandlerFunc(g.handleOllinAI)))
 }
 
 // Health returns the health store for direct access (e.g., from other services).

@@ -37,6 +37,10 @@ type PredictResponse struct {
 	Confidence float64
 	// Labels maps label names to their predicted probabilities.
 	Labels map[string]float64
+	// Simulated is true when the score comes from a placeholder rather than a
+	// trained model (for example the mean-of-features stub in LocalProvider).
+	// Callers must not take autonomous actions on a simulated score.
+	Simulated bool
 }
 
 // TrainRequest contains the input for a model training operation.

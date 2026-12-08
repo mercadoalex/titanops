@@ -70,7 +70,8 @@ export interface OverrideRequest {
   action_id: string;
   module_id: string;
   operation: 'approve' | 'reject' | 'pause' | 'resume';
-  operator_id: string;
+  /** Optional. The gateway records the authenticated identity; a different value is rejected. */
+  operator_id?: string;
 }
 
 /** Explainability detail returned by GET /api/explain/{actionID} */
