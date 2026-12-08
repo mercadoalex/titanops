@@ -36,7 +36,7 @@ State at creation (2026-12-08), from running the commands locally:
 | ebeecontrol | `npm ci`, `tsc --noEmit`, `vitest run` | true | 728 tests passed locally |
 | ollinai | `npm ci`, `vitest run` | true | 1106 tests passed locally. `tsc --noEmit` reports type errors in test files, so it is not run |
 | quack | `go build`, `go vet` | true | Passed locally. The repository has no tests, so this is a build check only |
-| tlapix | `cargo test --workspace` | false | Not verified. The sandbox could not run it (see the run notes in the pull request) |
+| tlapix | `cargo test --workspace` | false | 331 tests passed, 0 failed locally (default features). Kept advisory until its first runs on a GitHub runner show the build is stable |
 | lactifluus (related) | `go build`, `go test` without `internal/controller` and `test/e2e` | false | Passed locally. The controller suite needs envtest binaries |
 
 Promote an advisory module to `gate: true` when it is green and you want regressions to page you.
