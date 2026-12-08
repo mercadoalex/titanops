@@ -2,14 +2,40 @@ package export_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	"github.com/mercadoalex/titanops/shared/titanops-export/exporttest"
 )
 
-const secret = "S3CRET-token-7c1d"
+const (
+	secret = "S3CRET-token-7c1d"
+	// 24 bytes of base64, from the Standard Webhooks examples.
+	whsec = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+)
+
+func checkCloudEvent(t *testing.T, body []byte, ev export.Event) {
+	t.Helper()
+	var ce map[string]any
+	if err := json.Unmarshal(body, &ce); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"specversion", "id", "source", "type"} {
+		if v, _ := ce[k].(string); v == "" {
+			t.Errorf("required CloudEvents attribute %q missing", k)
+		}
+	}
+	if ce["specversion"] != "1.0" || ce["id"] != ev.EventID || ce["type"] != export.CloudEventType {
+		t.Errorf("unexpected envelope: specversion=%v id=%v type=%v", ce["specversion"], ce["id"], ce["type"])
+	}
+	data, _ := ce["data"].(map[string]any)
+	if data["payload"] != string(ev.Payload) || data["event_type"] != ev.EventType {
+		t.Errorf("data does not carry the event: %v", data)
+	}
+}
 
 func TestSinkConformance(t *testing.T) {
 	specs := []exporttest.Spec{
@@ -77,9 +103,32 @@ func TestSinkConformance(t *testing.T) {
 			},
 		},
 		{
-			Name: "webhook",
+			Name: "webhook-cloudevents",
 			New: func(url, _ string, o ...export.Option) export.Backend {
 				return export.NewWebhookBackend(export.WebhookConfig{Endpoint: url + "/hook?sig=" + strings.Repeat("q", 8), MaxRetries: exporttest.Retries}, nil, o...)
+			},
+			WantPath:    "/hook",
+			ContentType: "application/cloudevents+json",
+			CheckBody:   checkCloudEvent,
+		},
+		{
+			Name: "webhook-cloudevents-signed", Secret: whsec,
+			New: func(url, s string, o ...export.Option) export.Backend {
+				return export.NewWebhookBackend(export.WebhookConfig{Endpoint: url + "/hook", MaxRetries: exporttest.Retries, SigningSecret: s}, nil, o...)
+			},
+			WantPath:    "/hook",
+			ContentType: "application/cloudevents+json",
+			CheckBody:   checkCloudEvent,
+			CheckHeaders: func(t *testing.T, h http.Header, body []byte, now time.Time) {
+				if err := export.VerifyStandardWebhook(whsec, h, body, now); err != nil {
+					t.Errorf("signature does not verify: %v", err)
+				}
+			},
+		},
+		{
+			Name: "webhook-legacy-json",
+			New: func(url, _ string, o ...export.Option) export.Backend {
+				return export.NewWebhookBackend(export.WebhookConfig{Endpoint: url + "/hook", MaxRetries: exporttest.Retries, Format: "json"}, nil, o...)
 			},
 			WantPath: "/hook",
 		},

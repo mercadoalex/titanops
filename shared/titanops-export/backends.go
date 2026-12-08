@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -456,6 +457,9 @@ type WebhookBackend struct {
 	maxRetries int
 	logger     *log.Logger
 	snd        *sender
+	signKey    []byte // nil when signing is off
+	signErr    error  // set when a signing secret was configured but is invalid
+	now        func() time.Time
 }
 
 // NewWebhookBackend creates a new webhook backend with severity filtering.
@@ -478,7 +482,16 @@ func NewWebhookBackend(config WebhookConfig, logger *log.Logger, opts ...Option)
 	// Config supplies the defaults for timeout and retries; explicit caller options override them.
 	opts = append([]Option{WithTimeout(timeout), WithRetry(maxRetries, 0)}, opts...)
 
+	var signKey []byte
+	var signErr error
+	if config.SigningSecret != "" {
+		signKey, signErr = parseSigningSecret(config.SigningSecret)
+	}
+
 	return &WebhookBackend{
+		signKey:    signKey,
+		signErr:    signErr,
+		now:        time.Now,
 		config:     config,
 		severities: severities,
 		timeout:    timeout,
@@ -504,11 +517,40 @@ func (w *WebhookBackend) Send(ctx context.Context, event Event) error {
 		return nil // Event filtered out, not an error
 	}
 
-	body, err := FormatWebhook(event)
+	if w.signErr != nil {
+		return w.signErr // fail closed: never send unsigned when signing was requested
+	}
+
+	var body []byte
+	var err error
+	contentType := CloudEventsContentType
+	switch strings.ToLower(w.config.Format) {
+	case "", "cloudevents":
+		body, err = FormatCloudEvent(event)
+	case "json":
+		body, err = FormatWebhook(event)
+		contentType = "application/json"
+	default:
+		return &BackendFormatError{BackendName: w.Name(), Cause: fmt.Errorf("unknown format %q", w.config.Format)}
+	}
 	if err != nil {
 		return &BackendFormatError{BackendName: w.Name(), Cause: err}
 	}
-	return w.snd.post(ctx, w.config.Endpoint, nil, body)
+
+	headers := func() map[string]string {
+		h := map[string]string{"Content-Type": contentType}
+		if w.signKey != nil {
+			ts := w.now().Unix()
+			h[headerWebhookID] = event.EventID
+			h[headerWebhookTimestamp] = strconv.FormatInt(ts, 10)
+			h[headerWebhookSignature] = signStandardWebhook(w.signKey, event.EventID, ts, body)
+		}
+		return h
+	}
+	if w.signKey != nil && event.EventID == "" {
+		return &BackendFormatError{BackendName: w.Name(), Cause: ErrMissingEventID}
+	}
+	return w.snd.postWith(ctx, w.config.Endpoint, headers, body)
 }
 
 // matchesSeverity checks if the event severity matches the configured severity filter.

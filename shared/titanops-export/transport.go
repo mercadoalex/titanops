@@ -136,6 +136,12 @@ func (s *sender) client() *http.Client {
 
 // post sends body to rawURL. headers may hold secrets; they never appear in returned errors.
 func (s *sender) post(ctx context.Context, rawURL string, headers map[string]string, body []byte) error {
+	return s.postWith(ctx, rawURL, func() map[string]string { return headers }, body)
+}
+
+// postWith is post with headers computed for every attempt, so a signature timestamp is fresh on
+// each retry.
+func (s *sender) postWith(ctx context.Context, rawURL string, headers func() map[string]string, body []byte) error {
 	u, err := validateDestination(rawURL, s.cfg.policy)
 	if err != nil {
 		return err
@@ -151,7 +157,7 @@ func (s *sender) post(ctx context.Context, rawURL string, headers map[string]str
 				return lastErr
 			}
 		}
-		retry, err := s.once1(ctx, u, headers, body)
+		retry, err := s.once1(ctx, u, headers(), body)
 		if err == nil {
 			return nil
 		}

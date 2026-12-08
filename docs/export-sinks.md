@@ -11,7 +11,7 @@ is in PR #17).
 | Splunk HEC | `POST {hecUrl}/services/collector/event` | `Authorization: Splunk <token>` | Not run against a real Splunk. |
 | Dynatrace | `POST {apiUrl}/api/v2/events/ingest` | `Authorization: Api-Token <token>` | Not run against a real tenant. `entitySelector` is optional in config and omitted when empty. Some event types may require one. |
 | Datadog | `POST {apiUrl}/api/v1/events` | `DD-API-KEY: <key>` | Not run against a real account. |
-| Webhook | `POST {endpoint}` with generic JSON | none yet | Signing is ADR work item 3. |
+| Webhook | `POST {endpoint}`, CloudEvents 1.0 structured JSON (`application/cloudevents+json`) by default, `Format: "json"` for the legacy object | Optional Standard Webhooks signature (`SigningSecret`) | Signature checked against the reference test vector. Not run against a real receiver. |
 | Prometheus | unchanged | | Still only formats text. Serving `/metrics` is not part of this change. |
 
 A path in the configured URL is used as given. The default path above is added only when the URL
@@ -48,3 +48,19 @@ size limit and concurrent sends.
   which the `MultiExporter` buffers and reports.
 - `WebhookBackend.Name()` no longer includes the query string or credentials.
 - `FormatOTLP` is deprecated: its output is not a valid OTLP request. Use `FormatOTLPLogsRequest`.
+
+## CloudEvents and signed webhooks
+
+- Body: CloudEvents 1.0 structured mode. `type` is `io.titanops.event.v1`, `source` is
+  `/titanops/<module>`, `id` is the event ID, and the event is in `data`. `namespace`, `severity` and
+  `module` are also extension attributes so receivers can route without parsing `data`. An event with no ID
+  is refused, because receivers use it for idempotency.
+- Signing: set `WebhookConfig.SigningSecret` (base64 of 24 to 64 random bytes, optional `whsec_`
+  prefix). Each request carries `webhook-id` (the event ID, stable across retries),
+  `webhook-timestamp` and `webhook-signature` (`v1,` plus HMAC-SHA256 over `id.timestamp.body`). The
+  timestamp and signature are recomputed on every retry.
+- A configured but invalid secret makes `Send` fail and sends nothing. It never falls back to unsigned.
+- `VerifyStandardWebhook` is exported for receivers and tests. It accepts several space-separated
+  signatures and a 5-minute clock tolerance. Lactifluus verifies the same scheme on `/cdc`.
+- Not done: only `Event` is wrapped. `CorrelatedIncident` and `AutoAction` have no CloudEvents types
+  yet. The sender signs with one secret, so rotating on the sender side means a short restart with the new one.

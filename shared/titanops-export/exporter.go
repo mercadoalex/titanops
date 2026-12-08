@@ -101,6 +101,13 @@ type WebhookConfig struct {
 	// MaxRetries is the number of retry attempts on failure.
 	// Defaults to 3.
 	MaxRetries int
+	// Format selects the body: "cloudevents" (default) sends CloudEvents 1.0 structured JSON;
+	// "json" sends the legacy generic JSON object.
+	Format string
+	// SigningSecret, when set, signs every request with Standard Webhooks headers. It is base64 of
+	// 24 to 64 random bytes, optionally prefixed "whsec_". If it is set but invalid, Send fails and
+	// nothing is sent (it never falls back to unsigned).
+	SigningSecret string
 }
 
 // BufferInfo represents the buffer utilization state for a single backend.

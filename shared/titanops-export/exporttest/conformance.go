@@ -48,6 +48,11 @@ type Spec struct {
 	AuthValue  func(secret string) string
 	// WantPath, when set, is the path the sink must post to when the URL has no path.
 	WantPath string
+	// ContentType is the expected Content-Type prefix. Defaults to "application/json".
+	ContentType string
+	// CheckHeaders, when set, validates the request headers against the delivered body (for
+	// example a signature). now is the time the request was received.
+	CheckHeaders func(t *testing.T, h http.Header, body []byte, now time.Time)
 	// CheckBody validates the format-specific shape of a delivered body. Optional. The suite
 	// already checks the body is valid JSON and contains the event ID.
 	CheckBody func(t *testing.T, body []byte, ev export.Event)
@@ -158,8 +163,18 @@ func RunSinkConformance(t *testing.T, spec Spec) {
 				if r.Method != http.MethodPost {
 					t.Errorf("method = %s, want POST", r.Method)
 				}
-				if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-					t.Errorf("Content-Type = %q, want application/json", ct)
+				wantCT := spec.ContentType
+				if wantCT == "" {
+					wantCT = "application/json"
+				}
+				if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, wantCT) {
+					t.Errorf("Content-Type = %q, want %s", ct, wantCT)
+				}
+				if spec.Secret != "" && strings.Contains(string(r.Body), spec.Secret) {
+					t.Errorf("the credential appears in the request body")
+				}
+				if spec.CheckHeaders != nil {
+					spec.CheckHeaders(t, r.Header, r.Body, time.Now())
 				}
 				if spec.WantPath != "" && r.Path != spec.WantPath {
 					t.Errorf("path = %q, want %q", r.Path, spec.WantPath)
