@@ -55,8 +55,8 @@ type pbtMockBackend struct {
 	sendCount atomic.Int64
 }
 
-func (m *pbtMockBackend) Name() string      { return m.name }
-func (m *pbtMockBackend) IsEnabled() bool    { return m.enabled }
+func (m *pbtMockBackend) Name() string    { return m.name }
+func (m *pbtMockBackend) IsEnabled() bool { return m.enabled }
 func (m *pbtMockBackend) Send(_ context.Context, _ Event) error {
 	m.sendCount.Add(1)
 	return m.failErr
@@ -320,6 +320,7 @@ func TestProperty5_ExportBufferGrowthEvictionAndRetry(t *testing.T) {
 // Feature: titanops-platform-integration, Property 6: Webhook severity filtering
 // **Validates: Requirements 4.6**
 func TestProperty6_WebhookSeverityFiltering(t *testing.T) {
+	srv := newTestSink(t)
 	rapid.Check(t, func(t *rapid.T) {
 		// Generate a random severity filter set (1-5 severities)
 		filterSet := genSeveritySet().Draw(t, "filterSet")
@@ -329,12 +330,12 @@ func TestProperty6_WebhookSeverityFiltering(t *testing.T) {
 
 		// Create webhook backend with the filter set
 		config := WebhookConfig{
-			Endpoint:   "https://webhook.example.com/test",
+			Endpoint:   srv.URL + "/test",
 			Events:     filterSet,
 			TimeoutSec: 10,
 			MaxRetries: 3,
 		}
-		webhook := NewWebhookBackend(config, log.New(log.Writer(), "[test] ", 0))
+		webhook := NewWebhookBackend(config, log.New(log.Writer(), "[test] ", 0), srv.options()...)
 
 		// Determine if the event's severity is in the filter set
 		severityInFilter := false
@@ -355,12 +356,18 @@ func TestProperty6_WebhookSeverityFiltering(t *testing.T) {
 			t.Fatalf("severity %q is NOT in filter set %v but matchesSeverity returned true", event.Severity, filterSet)
 		}
 
-		// Also verify via Send: if severity doesn't match, Send should succeed (filtered out = no error)
-		// If severity matches, Send should also succeed (webhook format succeeds, no real HTTP)
-		ctx := context.Background()
-		err := webhook.Send(ctx, event)
-		if err != nil {
+		// Also verify via Send: a filtered-out event succeeds without a request; a matching event
+		// succeeds and is delivered exactly once.
+		before := len(srv.requests())
+		if err := webhook.Send(context.Background(), event); err != nil {
 			t.Fatalf("webhook Send returned unexpected error: %v", err)
+		}
+		sent := len(srv.requests()) - before
+		if severityInFilter && sent != 1 {
+			t.Fatalf("matching event should be sent once, sent %d", sent)
+		}
+		if !severityInFilter && sent != 0 {
+			t.Fatalf("filtered event must not be sent, sent %d", sent)
 		}
 	})
 }
