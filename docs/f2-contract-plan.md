@@ -24,7 +24,7 @@ Labels: 🟢 measured, 🟡 built (code and tests exist, not run end to end), �
 | 3b | **F2.3** quack: same | quack | 1 released as a tag | ⚪ |
 | 3c | **F2.3** earthworm: same (severity 0 to 5 and free strings) | earthworm | 1 released as a tag | ⚪ |
 | 3d | **F2.3** db-sensor-operator: same | db-sensor-operator | 1 released as a tag | ⚪ |
-| 4a | **F2.4** API standard document (`docs/api-standard.md`) and OpenAPI file for the existing gateway routes. No behavior change | titanops | none (can start in parallel with 2) | ⚪ |
+| 4a | **F2.4** API standard document (`docs/api-standard.md`) and OpenAPI file for the existing gateway routes. No behavior change | titanops | none (can start in parallel with 2) | ⚪ Proposal written ([api-standard](api-standard.md), [OpenAPI](../api/openapi/titanops-v1.yaml)), proposal only, OpenAPI linted manually |
 | 4b | **F2.4** Gateway `/v1`: problem+json errors, cursor pagination, `Idempotency-Key`, `DisallowUnknownFields`, `/livez` and `/readyz`. Old `/api/*` kept for one release, then removed | titanops | 2, 4a | ⚪ |
 | 4c | **F2.4** Generated TypeScript client in `dashboard/` replaces the hand-copied types | titanops | 4b | ⚪ |
 | 5 | **F2.5** OllinAI: real endpoints and API-key authentication. The titanops adapter is aligned to them | ollinai, titanops | 2, and the OllinAI stub decision (S9, plan section 4) | ⚪ |

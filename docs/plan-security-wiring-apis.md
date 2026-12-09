@@ -102,7 +102,7 @@ Tareas:
 | F2.1 | Crear `titanops-events`, esquema proto y generación. **Hecho (🟡, PR en revisión):** módulo `shared/titanops-events`, esquema nuevo sin carga libre (evidencia acotada), validación con límites, CloudEvents, archivos dorados y pruebas de propiedades, job de CI que revisa el código generado. Acepta UUID v4 o v7 hasta que los emisores migren. Nadie emite este evento todavía. Detalle y reparto en PR: [f2-contract-plan](f2-contract-plan.md) | M |
 | F2.2 | (⚪ Pendiente, ver [f2-contract-plan](f2-contract-plan.md)) Migrar `export.Event`, correlación y gateway a los tipos del dominio (con conversores de borde) | M |
 | F2.3 | Convertir la salida de cada módulo al evento neutral (tlapix, quack, earthworm, operador) | M |
-| F2.4 | Gateway `/v1` con el estándar y OpenAPI. Cliente generado en el dashboard | M |
+| F2.4 | Gateway `/v1` con el estándar y OpenAPI. Cliente generado en el dashboard. **F2.4a hecho (propuesta, 🟡 documento):** [api-standard](api-standard.md) y [`api/openapi/titanops-v1.yaml`](../api/openapi/titanops-v1.yaml) (OpenAPI 3.1, validado con Redocly CLI a mano, sin job de CI). Ninguna ruta `/v1` existe aún. Pendiente: F2.4b (gateway) y F2.4c (cliente TypeScript), ⚪ | M |
 | F2.5 | Reparar el contrato con OllinAI: endpoints reales y autenticación por API key en OllinAI, adaptador de titanops alineado | M |
 
 ### F3. Cableado (P2)
