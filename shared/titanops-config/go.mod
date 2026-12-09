@@ -2,11 +2,11 @@
 // Tag: shared/titanops-config/v0.1.0
 module github.com/mercadoalex/titanops/shared/titanops-config
 
-go 1.22.0
+go 1.23
 
 require (
 	gopkg.in/yaml.v3 v3.0.1
-	pgregory.net/rapid v1.1.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (
