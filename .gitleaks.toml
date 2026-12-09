@@ -1,0 +1,14 @@
+# gitleaks configuration. Extends the default ruleset; only known test vectors are allowed.
+# Each allowlist entry must name the file AND the exact value, so a real secret added to the same
+# file is still reported. Do not allowlist whole directories or generic patterns.
+title = "titanops gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Standard Webhooks public test vector used by the signing tests (not a credential)"
+condition = "AND"
+paths = ['''shared/titanops-export/signing_test\.go$''']
+regexTarget = "match"
+regexes = ['''MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''']

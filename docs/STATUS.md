@@ -47,6 +47,8 @@ Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints 
 | NATS event bus | ⚪ Planned | Events are dispatched in-process; the Helm chart includes a NATS deployment but no code connects to it |
 | Umbrella Helm chart | 🟡 Built | Images referenced by the chart are not published yet |
 | Grafana dashboards | ⚪ Planned | |
+| Supply-chain CI (F1.12): SHA-pinned actions, blocking `govulncheck` and `npm audit`, gitleaks, license scan, DCO check, CycloneDX SBOM | 🟡 Built | `.github/workflows/supply-chain.yml`. Every tool ran locally and the gate scripts have tests, but the workflow has not run on GitHub Actions yet. See [supply-chain-security](supply-chain-security.md) |
+| Image signing and SBOM attestation (G14) | ⚪ Planned | No images are published yet, so there is nothing to sign |
 
 ## Modules
 
@@ -110,4 +112,5 @@ Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints 
 
 ## Known gaps outside feature status
 
-- CI runs build, vet and test only; no vulnerability or secret scanning yet.
+- Supply-chain scanning is 🟡 Built in this repository only (the other repositories get it in their own pull requests). Five Go advisories on `golang.org/x/net` v0.17.0 and one npm advisory on `vite` 5 are recorded as expiring exceptions (2027-01-31) in `.github/security-exceptions.yml`, because the fixes need a Go 1.26 workspace bump and a Vite major upgrade. They are real findings, not resolved.
+- `cargo audit` is not part of this repository's CI because it has no Rust code. The Rust repositories add it through the same gate script.
