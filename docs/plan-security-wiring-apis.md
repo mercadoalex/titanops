@@ -208,8 +208,8 @@ sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de f
 
 | Decisión | Bloquea | Pregunta |
 |---|---|---|
-| Titular del copyright y nombre en `LICENSE` y `NOTICE` | F1.10 | ¿Qué nombre va en el aviso de copyright? ¿Persona, empresa o "TitanOps contributors"? |
-| Procedencia de Quack (¿derivado de un proyecto con otra licencia?) | F1.10 en quack | Hay una mención a `patos-ufscar`. Si quack deriva de otro proyecto, no se puede cambiar su licencia sin revisarlo |
-| ADR 0004 (topología) | F3.4, F3.8, F4.5 | Aceptar, cambiar o rechazar la opción C |
-| Autenticación de agentes (mTLS con qué identidad) | F3.8 | ¿SPIFFE/SPIRE, la malla, o certificados propios con cert-manager? |
-| Rutas stub de OllinAI | F1.3 | ¿Desactivar y proteger como recomiendo? |
+| ~~Titular del copyright~~ | F1.10 | **Decidido:** Alejandro Mercado Peña (por ahora) |
+| Procedencia de Quack | F1.10 en quack | **Revisada.** Quack no se reetiqueta. Ver la revisión en este mismo PR y en la política de código de terceros |
+| ~~ADR 0004 (topología)~~ | F3.4, F3.8, F4.5 | **Decidido:** opción C por etapas, gRPC con mTLS |
+| Identidad de agentes | F3.8 | Recomendación en ADR 0004: cert-manager con identidades tipo SPIFFE, SPIRE como mejora posterior |
+| ~~Rutas stub de OllinAI~~ | F1.3 | **Decidido:** desactivar `rules`, `bundles`, `predictions` y `residency`, y proteger `gates/deploy`, después de OllinAI #7 |

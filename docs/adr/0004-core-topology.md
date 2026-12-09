@@ -1,6 +1,6 @@
 # ADR 0004: Core topology. Modular monolith, node agents and actuators by privilege
 
-- Status: **Proposed**. Needs the owner's decision.
+- Status: **Accepted** by the project owner on 2026-12-08: option C, built in stages, with gRPC and mutual TLS for the agent-to-core channel. **Open:** agent identity (see "Agent identity" below, recommendation given)
 - Date: 2026-12-08
 - Related: [architecture review](../architecture-review-2026-12.md) (sections 5 and 6), [ADR 0003](0003-saas-on-aws-and-tech-alignment.md), [chart RBAC](../chart-rbac.md)
 
@@ -95,11 +95,33 @@ Dropping the chart's separate correlation Deployment and NATS is part of this. I
 shared event stream, NATS JetStream or PostgreSQL can be added behind the same interface. It is not needed for a
 single active core.
 
-### Agent to core channel (open sub-decision)
+### Agent to core channel (decided)
 
-Options: gRPC with mutual TLS, OTLP over HTTPS, or NATS. Recommendation: **gRPC streaming with mutual TLS** carrying
-the CloudEvents-compatible event ([ADR 0001](0001-vendor-neutral-integration.md)), with workload identity from a
-projected ServiceAccount token or the mesh. To be settled in the contract work.
+gRPC streaming with mutual TLS, carrying the CloudEvents-compatible event ([ADR 0001](0001-vendor-neutral-integration.md)).
+The core takes the emitting module from the client certificate identity, never from the event body.
+
+### Agent identity (open, recommendation below)
+
+Every agent needs a verifiable identity so the core can fix the `module` field and reject impostors.
+
+| Option | How it works | For | Against |
+|---|---|---|---|
+| **A. cert-manager with our own CA** | cert-manager issues short-lived client certificates, one per module (or per pod with the csi-driver). The core maps the certificate identity to a module | One well-known component most clusters already run. No new control plane. Works on any Kubernetes and any CNI. Automatic rotation. Easy for open-source users to install | One certificate per module is a **shared** identity across nodes, so a stolen certificate works until it expires. Per-pod certificates need the cert-manager csi-driver, a privileged DaemonSet. We run the CA, so we own the trust root |
+| **B. SPIFFE and SPIRE** | SPIRE attests each node and workload and issues short-lived per-workload identities (SVIDs) | Strongest identity: per node and per pod, short-lived, federation across clusters. Cilium can use it for mutual authentication | Adds a server, an agent on every node, and registration entries to operate. Heavy for a small team, and for users who just want to try the project |
+| **C. Service mesh mTLS** | The mesh sidecar or node proxy does mutual TLS and gives each workload an identity | Transparent to our code | Assumes the customer runs a mesh and that it covers node agents, many of which use the host network. Ties us to one mesh. We cannot assume it |
+| **D. Projected ServiceAccount tokens** | The agent sends a short-lived, audience-bound token. The core validates it | No PKI. Identity is the ServiceAccount. Rotated by the kubelet | Not mutual TLS. The core needs to call `TokenReview` or fetch the cluster's signing keys. `TokenReview` is a `create` on a Kubernetes API, which our chart check forbids unless it gets a named exception |
+
+**Recommendation: A now, with SPIFFE-shaped identities, and keep B as an upgrade.**
+
+1. Use **cert-manager with a CA we control per installation**. Certificates are short-lived (for example 24 hours) and renewed automatically.
+2. Put the identity in the certificate as a **SPIFFE-style URI SAN**, for example `spiffe://<cluster>/ns/titanops/module/earthworm`. The core
+   authorizes on that URI only. Replacing cert-manager with SPIRE later then changes the issuer, not the core.
+3. Start with **one identity per module**, not per pod. Because that identity is shared, treat every agent event as **untrusted input**:
+   events never trigger an action on their own. A disruptive action needs the context check, the guard, an approval (L3) and,
+   for high-impact actions, **corroboration by a second independent signal**.
+4. Do not depend on a mesh. If a customer has one, it can run underneath.
+
+Moving to per-pod identities (csi-driver, or SPIRE) is a later hardening step, triggered by the first customer that needs it.
 
 ## Consequences
 
