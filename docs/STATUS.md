@@ -49,6 +49,7 @@ Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints 
 | Grafana dashboards | ⚪ Planned | |
 | Supply-chain CI (F1.12): SHA-pinned actions, blocking `govulncheck` and `npm audit`, gitleaks, license scan, DCO check, CycloneDX SBOM | 🟡 Built | `.github/workflows/supply-chain.yml`. Every tool ran locally and the gate scripts have tests, but the workflow has not run on GitHub Actions yet. See [supply-chain-security](supply-chain-security.md) |
 | Image signing and SBOM attestation (G14) | ⚪ Planned | No images are published yet, so there is nothing to sign |
+| Threat model (F1.11, G13) | ⚪ Planned | [threat-model](threat-model.md) v0.1 is written but not independently reviewed, and no control in it has been measured on a cluster. It becomes a gate item after review |
 
 ## Modules
 
