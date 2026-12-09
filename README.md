@@ -351,7 +351,10 @@ titanops/
 
 ## License
 
-The README has stated MIT; a `LICENSE` file has not been added yet. The license for each component, and the open-core boundary, are being decided (see [portfolio review](docs/portfolio-review-2026-12.md#55-business-model-and-licensing)).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+Code that is not ours keeps its own license and notice. The rules for bringing in third-party code are in
+[docs/third-party-code-policy.md](docs/third-party-code-policy.md).
 
 ---
 

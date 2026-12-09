@@ -108,5 +108,4 @@ Several modules can change a cluster (cordon nodes, delete pods, create NetworkP
 
 ## Known gaps outside feature status
 
-- No LICENSE file in this repository, although the README says MIT.
 - CI runs build, vet and test only; no vulnerability or secret scanning yet.
