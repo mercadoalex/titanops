@@ -96,7 +96,7 @@ func TestParseSigningSecret(t *testing.T) {
 func TestInvalidSigningSecretFailsClosed(t *testing.T) {
 	srv := newTestSink(t)
 	b := NewWebhookBackend(WebhookConfig{Endpoint: srv.URL + "/h", SigningSecret: "not-a-valid-secret"}, nil, srv.options()...)
-	err := b.Send(context.Background(), sampleEvent())
+	err := b.Send(context.Background(), dom(sampleEvent()))
 	if !errors.Is(err, ErrInvalidSigningSecret) {
 		t.Fatalf("want ErrInvalidSigningSecret, got %v", err)
 	}
@@ -119,7 +119,7 @@ func TestEveryRetryIsSignedFreshWithTheSameID(t *testing.T) {
 	b := NewWebhookBackend(WebhookConfig{Endpoint: srv.URL + "/h", SigningSecret: vecSecret}, nil, srv.options()...)
 	tick := int64(1_800_000_000)
 	b.now = func() time.Time { tick += 7; return time.Unix(tick, 0) }
-	if err := b.Send(context.Background(), sampleEvent()); err != nil {
+	if err := b.Send(context.Background(), dom(sampleEvent())); err != nil {
 		t.Fatal(err)
 	}
 	reqs := srv.requests()
@@ -146,18 +146,18 @@ func TestEveryRetryIsSignedFreshWithTheSameID(t *testing.T) {
 func TestCloudEventRequiresID(t *testing.T) {
 	e := sampleEvent()
 	e.EventID = ""
-	if _, err := FormatCloudEvent(e); !errors.Is(err, ErrMissingEventID) {
+	if _, err := FormatCloudEvent(dom(e)); !errors.Is(err, ErrMissingEventID) {
 		t.Fatalf("want ErrMissingEventID, got %v", err)
 	}
 }
 
 func TestCloudEventShape(t *testing.T) {
-	ce, err := ToCloudEvent(sampleEvent())
+	ce, err := ToCloudEvent(dom(sampleEvent()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if ce.SpecVersion != "1.0" || ce.Type != CloudEventType || ce.Source != "/titanops/earthworm" ||
-		ce.Subject != "earthworm-agent-abc123" || ce.Time != "2024-06-15T10:30:00Z" ||
+		ce.Subject != "pod/production/earthworm-agent-abc123" || ce.Time != "2024-06-15T10:30:00Z" ||
 		ce.Namespace != "production" || ce.Severity != "high" {
 		t.Errorf("unexpected envelope: %+v", ce)
 	}

@@ -9,10 +9,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
-func bufferTestEvent(id string) Event {
-	return Event{
+func bufferTestEvent(id string) events.Event {
+	return dom(Event{
 		Namespace: "default",
 		Timestamp: time.Now(),
 		Severity:  "high",
@@ -20,7 +22,7 @@ func bufferTestEvent(id string) Event {
 		EventType: "anomaly_detected",
 		Payload:   []byte(`{"score": 0.95}`),
 		EventID:   id,
-	}
+	})
 }
 
 func TestRingBuffer_PushAndLen(t *testing.T) {
@@ -90,8 +92,8 @@ func TestRingBuffer_EvictionWhenFull(t *testing.T) {
 	if event == nil {
 		t.Fatal("expected non-nil peek")
 	}
-	if event.EventID != "evt-2" {
-		t.Errorf("expected evt-2 (oldest remaining), got %q", event.EventID)
+	if event.ID != "evt-2" {
+		t.Errorf("expected evt-2 (oldest remaining), got %q", event.ID)
 	}
 }
 
@@ -116,11 +118,11 @@ func TestRingBuffer_MultipleEvictions(t *testing.T) {
 	if len(events) != 2 {
 		t.Fatalf("expected 2 events after drain, got %d", len(events))
 	}
-	if events[0].EventID != "evt-4" {
-		t.Errorf("expected evt-4, got %q", events[0].EventID)
+	if events[0].ID != "evt-4" {
+		t.Errorf("expected evt-4, got %q", events[0].ID)
 	}
-	if events[1].EventID != "evt-5" {
-		t.Errorf("expected evt-5, got %q", events[1].EventID)
+	if events[1].ID != "evt-5" {
+		t.Errorf("expected evt-5, got %q", events[1].ID)
 	}
 }
 
@@ -137,8 +139,8 @@ func TestRingBuffer_Peek(t *testing.T) {
 	if event == nil {
 		t.Fatal("expected non-nil peek")
 	}
-	if event.EventID != "evt-1" {
-		t.Errorf("expected evt-1, got %q", event.EventID)
+	if event.ID != "evt-1" {
+		t.Errorf("expected evt-1, got %q", event.ID)
 	}
 
 	// Peek does not remove
@@ -160,7 +162,7 @@ func TestRingBuffer_MarkSuccess(t *testing.T) {
 	}
 
 	event := rb.Peek()
-	if event == nil || event.EventID != "evt-2" {
+	if event == nil || event.ID != "evt-2" {
 		t.Error("expected evt-2 remaining after removing evt-1")
 	}
 }
@@ -389,7 +391,7 @@ func TestProcessBuffer_Success(t *testing.T) {
 	backend := &mockBackend{
 		name:    "test",
 		enabled: true,
-		sendFn: func(ctx context.Context, event Event) error {
+		sendFn: func(ctx context.Context, event events.Event) error {
 			return nil
 		},
 	}
@@ -413,7 +415,7 @@ func TestProcessBuffer_Failure(t *testing.T) {
 	backend := &mockBackend{
 		name:    "test",
 		enabled: true,
-		sendFn: func(ctx context.Context, event Event) error {
+		sendFn: func(ctx context.Context, event events.Event) error {
 			return errors.New("connection refused")
 		},
 	}
@@ -439,7 +441,7 @@ func TestProcessBuffer_ContextCancellation(t *testing.T) {
 	backend := &mockBackend{
 		name:    "test",
 		enabled: true,
-		sendFn: func(ctx context.Context, event Event) error {
+		sendFn: func(ctx context.Context, event events.Event) error {
 			return nil
 		},
 	}

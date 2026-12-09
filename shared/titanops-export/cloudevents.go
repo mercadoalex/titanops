@@ -1,100 +1,53 @@
 package export
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
-	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
-// CloudEvents 1.0 structured-mode JSON. See https://github.com/cloudevents/spec.
+// The CloudEvents form of an event is defined in titanops-events (events.MarshalCloudEvent).
+// The names below are kept so that existing callers compile.
+//
+// Wire change in F2.2: the type string is still "io.titanops.event.v1", but the data object is
+// now the titanops-events shape (event_type, severity, source, trust_level, subject, evidence,
+// labels), not the earlier export shape (namespace, severity, module, event_type, node, pod,
+// payload, labels). Receivers must update. See docs/export-sinks.md.
+// The rule that a breaking change to data publishes a new type version is waived on purpose
+// (decision A17): no real receiver ever consumed the old shape. It applies again from the
+// first real receiver.
 const (
-	// CloudEventType is the event type for a TitanOps module event. The suffix is the schema
-	// version; a breaking change to Data publishes a new type (".v2") alongside it.
-	CloudEventType = "io.titanops.event.v1"
-	// CloudEventsContentType is the Content-Type for structured-mode JSON.
-	CloudEventsContentType = "application/cloudevents+json"
+	// CloudEventType is the CloudEvents type string. Deprecated: use events.CloudEventType.
+	CloudEventType = events.CloudEventType
+	// CloudEventsContentType is the Content-Type for structured-mode JSON. Deprecated: use
+	// events.CloudEventsContentType.
+	CloudEventsContentType = events.CloudEventsContentType
 )
 
-// CloudEvent is a CloudEvents 1.0 envelope carrying a TitanOps event.
-type CloudEvent struct {
-	SpecVersion     string         `json:"specversion"`
-	ID              string         `json:"id"`
-	Source          string         `json:"source"`
-	Type            string         `json:"type"`
-	Time            string         `json:"time,omitempty"`
-	Subject         string         `json:"subject,omitempty"`
-	DataContentType string         `json:"datacontenttype"`
-	Data            CloudEventData `json:"data"`
-	// Extension attributes (lowercase alphanumeric, per the spec) for routing without parsing data.
-	Namespace string `json:"namespace,omitempty"`
-	Severity  string `json:"severity,omitempty"`
-	Module    string `json:"module,omitempty"`
-}
+// CloudEvent is the CloudEvents envelope. Deprecated: use events.CloudEvent.
+type CloudEvent = events.CloudEvent
 
-// CloudEventData is the TitanOps event body inside the envelope.
-type CloudEventData struct {
-	Namespace string            `json:"namespace"`
-	Severity  string            `json:"severity"`
-	Module    string            `json:"module"`
-	EventType string            `json:"event_type"`
-	Node      string            `json:"node,omitempty"`
-	Pod       string            `json:"pod,omitempty"`
-	Payload   string            `json:"payload"`
-	Labels    map[string]string `json:"labels,omitempty"`
-}
+// CloudEventData is the body inside the envelope. Deprecated: use events.CloudEventData.
+type CloudEventData = events.CloudEventData
 
 // ErrMissingEventID is returned when an event has no ID. CloudEvents requires one, and receivers
 // use it for idempotency.
 var ErrMissingEventID = errors.New("event has no ID")
 
-// ToCloudEvent wraps an event in a CloudEvents 1.0 envelope.
-func ToCloudEvent(event Event) (CloudEvent, error) {
-	if event.EventID == "" {
+// ToCloudEvent wraps an event in a CloudEvents 1.0 envelope (events.ToCloudEvent). An event that
+// fails events.Check, judged at its own time, is refused.
+func ToCloudEvent(event events.Event) (CloudEvent, error) {
+	if event.ID == "" {
 		return CloudEvent{}, ErrMissingEventID
 	}
-	ce := CloudEvent{
-		SpecVersion:     "1.0",
-		ID:              event.EventID,
-		Source:          "/titanops/" + url.PathEscape(event.Module),
-		Type:            CloudEventType,
-		DataContentType: "application/json",
-		Data: CloudEventData{
-			Namespace: event.Namespace,
-			Severity:  event.Severity,
-			Module:    event.Module,
-			EventType: event.EventType,
-			Node:      event.Node,
-			Pod:       event.Pod,
-			Payload:   string(event.Payload),
-			Labels:    event.Labels,
-		},
-		Namespace: event.Namespace,
-		Severity:  event.Severity,
-		Module:    event.Module,
-	}
-	if !event.Timestamp.IsZero() {
-		ce.Time = event.Timestamp.UTC().Format(time.RFC3339Nano)
-	}
-	switch {
-	case event.Pod != "":
-		ce.Subject = event.Pod
-	case event.Node != "":
-		ce.Subject = event.Node
-	}
-	return ce, nil
+	return events.ToCloudEvent(event)
 }
 
-// FormatCloudEvent formats an event as a structured-mode CloudEvents JSON body.
-func FormatCloudEvent(event Event) ([]byte, error) {
-	ce, err := ToCloudEvent(event)
-	if err != nil {
-		return nil, err
+// FormatCloudEvent formats an event as a structured-mode CloudEvents JSON body
+// (events.MarshalCloudEvent).
+func FormatCloudEvent(event events.Event) ([]byte, error) {
+	if event.ID == "" {
+		return nil, ErrMissingEventID
 	}
-	data, err := json.Marshal(ce)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal CloudEvent: %w", err)
-	}
-	return data, nil
+	return events.MarshalCloudEvent(event)
 }

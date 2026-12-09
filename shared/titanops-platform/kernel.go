@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	ai "github.com/mercadoalex/titanops/shared/titanops-ai"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	k8s "github.com/mercadoalex/titanops/shared/titanops-k8s"
 )
@@ -67,7 +69,7 @@ type subscription struct {
 
 // EventEmitter is the underlying event transport (NATS, channel, etc.).
 type EventEmitter interface {
-	Emit(ctx context.Context, event export.Event) error
+	Emit(ctx context.Context, event events.Event) error
 }
 
 // NewKernel creates a new RuntimeKernel.
@@ -285,9 +287,19 @@ func (k *RuntimeKernel) checkModuleHealth(ctx context.Context, id string, m Modu
 // --- Kernel Interface Implementation ---
 
 // Emit publishes an event via the configured emitter.
-func (k *RuntimeKernel) Emit(ctx context.Context, event export.Event) error {
+//
+// This is the kernel edge for in-repo modules, which still build the legacy export.Event until
+// F2.3. The event is converted with export.FromLegacy (TrustInternal, validated by events.Check).
+// If that fails, the event is dropped, never forwarded, and the log line and the returned error
+// carry only the violation fields, not the event content.
+func (k *RuntimeKernel) Emit(ctx context.Context, legacy export.Event) error {
 	if k.emitter == nil {
 		return fmt.Errorf("no event emitter configured")
+	}
+	event, err := export.FromLegacy(legacy, export.LegacyOptions{})
+	if err != nil {
+		k.logger.Printf("dropped an event at the kernel edge: %v", err)
+		return fmt.Errorf("event rejected at the kernel edge: %w", err)
 	}
 
 	// Also dispatch to local subscribers.
@@ -408,35 +420,18 @@ func (l *prefixLogger) Error(msg string, keysAndValues ...interface{}) {
 // --- Helpers ---
 
 // matchesFilter checks if an event passes a subscription filter.
-func matchesFilter(event export.Event, filter EventFilter) bool {
-	if filter.Module != "" && event.Module != filter.Module {
+func matchesFilter(event events.Event, filter EventFilter) bool {
+	if filter.Module != "" && event.Source.Module != filter.Module {
 		return false
 	}
-	if filter.EventType != "" && event.EventType != filter.EventType {
+	if filter.EventType != "" && event.Type != filter.EventType &&
+		strings.TrimPrefix(event.Type, strings.ReplaceAll(event.Source.Module, "-", "_")+".") != filter.EventType {
 		return false
 	}
 	if filter.MinSeverity != "" {
-		if severityRank(event.Severity) < severityRank(filter.MinSeverity) {
+		if event.Severity.Rank() < events.Severity(filter.MinSeverity).Rank() {
 			return false
 		}
 	}
 	return true
-}
-
-// severityRank maps severity strings to numeric ranks for comparison.
-func severityRank(severity string) int {
-	switch severity {
-	case "critical":
-		return 5
-	case "high":
-		return 4
-	case "medium":
-		return 3
-	case "low":
-		return 2
-	case "informational":
-		return 1
-	default:
-		return 0
-	}
 }

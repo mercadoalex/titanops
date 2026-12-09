@@ -21,7 +21,7 @@ func sampleEvent() Event {
 		Payload:   []byte(`{"score": 0.95, "node": "worker-1"}`),
 		Node:      "worker-1",
 		Pod:       "earthworm-agent-abc123",
-		EventID:   "evt-001-uuid",
+		EventID:   "5f0c1e2a-7b3d-4c8e-9a1f-0d2b4c6e8f10",
 		Labels:    map[string]string{"cluster": "prod-us-east", "team": "sre"},
 	}
 }
@@ -57,7 +57,7 @@ func TestPrometheusBackend_IsEnabled(t *testing.T) {
 
 func TestPrometheusBackend_Send(t *testing.T) {
 	b := NewPrometheusBackend(&PrometheusConfig{Enabled: true, Port: 9090})
-	err := b.Send(context.Background(), sampleEvent())
+	err := b.Send(context.Background(), dom(sampleEvent()))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestPrometheusBackend_Send(t *testing.T) {
 
 func TestFormatPrometheus_Output(t *testing.T) {
 	event := sampleEvent()
-	output, err := FormatPrometheus(event)
+	output, err := FormatPrometheus(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestFormatPrometheus_SanitizesMetricName(t *testing.T) {
 	event.Module = "my-module"
 	event.EventType = "some.event/type"
 
-	output, err := FormatPrometheus(event)
+	output, err := FormatPrometheus(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestOTLPBackend_IsEnabled(t *testing.T) {
 func TestOTLPBackend_Send(t *testing.T) {
 	srv := newTestSink(t)
 	b := NewOTLPBackend(&OTLPConfig{Enabled: true, Endpoint: srv.URL}, srv.options()...)
-	if err := b.Send(context.Background(), sampleEvent()); err != nil {
+	if err := b.Send(context.Background(), dom(sampleEvent())); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	reqs := srv.requests()
@@ -171,7 +171,7 @@ func TestOTLPBackend_Send(t *testing.T) {
 
 func TestFormatOTLP_Output(t *testing.T) {
 	event := sampleEvent()
-	data, err := FormatOTLP(event)
+	data, err := FormatOTLP(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestFormatOTLP_SeverityMapping(t *testing.T) {
 		t.Run(tt.severity, func(t *testing.T) {
 			event := sampleEvent()
 			event.Severity = tt.severity
-			data, err := FormatOTLP(event)
+			data, err := FormatOTLP(dom(event))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -266,7 +266,7 @@ func TestSplunkBackend_IsEnabled(t *testing.T) {
 func TestSplunkBackend_Send(t *testing.T) {
 	srv := newTestSink(t)
 	b := NewSplunkBackend(&SplunkConfig{Enabled: true, HECUrl: srv.URL, HECToken: "tok"}, srv.options()...)
-	if err := b.Send(context.Background(), sampleEvent()); err != nil {
+	if err := b.Send(context.Background(), dom(sampleEvent())); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	reqs := srv.requests()
@@ -280,7 +280,7 @@ func TestSplunkBackend_Send(t *testing.T) {
 
 func TestFormatSplunkHEC_Output(t *testing.T) {
 	event := sampleEvent()
-	data, err := FormatSplunkHEC(event)
+	data, err := FormatSplunkHEC(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -302,8 +302,8 @@ func TestFormatSplunkHEC_Output(t *testing.T) {
 
 	// Verify event fields
 	eventData := hecEvent.Event
-	if eventData["event_id"] != "evt-001-uuid" {
-		t.Errorf("expected event_id 'evt-001-uuid', got %v", eventData["event_id"])
+	if eventData["event_id"] != "5f0c1e2a-7b3d-4c8e-9a1f-0d2b4c6e8f10" {
+		t.Errorf("expected event_id '5f0c1e2a-7b3d-4c8e-9a1f-0d2b4c6e8f10', got %v", eventData["event_id"])
 	}
 	if eventData["severity"] != "high" {
 		t.Errorf("expected severity 'high', got %v", eventData["severity"])
@@ -342,7 +342,7 @@ func TestDynatraceBackend_IsEnabled(t *testing.T) {
 func TestDynatraceBackend_Send(t *testing.T) {
 	srv := newTestSink(t)
 	b := NewDynatraceBackend(&DynatraceConfig{Enabled: true, APIUrl: srv.URL, APIToken: "tok", EntitySelector: `type("SERVICE")`}, srv.options()...)
-	if err := b.Send(context.Background(), sampleEvent()); err != nil {
+	if err := b.Send(context.Background(), dom(sampleEvent())); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	reqs := srv.requests()
@@ -360,7 +360,7 @@ func TestDynatraceBackend_Send(t *testing.T) {
 
 func TestFormatDynatrace_Output(t *testing.T) {
 	event := sampleEvent()
-	data, err := FormatDynatrace(event)
+	data, err := FormatDynatrace(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestFormatDynatrace_SeverityMapping(t *testing.T) {
 		t.Run(tt.severity, func(t *testing.T) {
 			event := sampleEvent()
 			event.Severity = tt.severity
-			data, err := FormatDynatrace(event)
+			data, err := FormatDynatrace(dom(event))
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -549,7 +549,7 @@ func TestWebhookBackend_Send_FilteredEvent(t *testing.T) {
 	// Low severity should be filtered out - no error, nothing sent
 	event := sampleEvent()
 	event.Severity = "low"
-	err := b.Send(context.Background(), event)
+	err := b.Send(context.Background(), dom(event))
 	if err != nil {
 		t.Fatalf("filtered event should not return error, got: %v", err)
 	}
@@ -567,7 +567,7 @@ func TestWebhookBackend_Send_PassingEvent(t *testing.T) {
 
 	event := sampleEvent()
 	event.Severity = "high"
-	err := b.Send(context.Background(), event)
+	err := b.Send(context.Background(), dom(event))
 	if err != nil {
 		t.Fatalf("passing event should not return error, got: %v", err)
 	}
@@ -579,7 +579,7 @@ func TestWebhookBackend_Send_PassingEvent(t *testing.T) {
 
 func TestFormatWebhook_Output(t *testing.T) {
 	event := sampleEvent()
-	data, err := FormatWebhook(event)
+	data, err := FormatWebhook(dom(event))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -589,8 +589,8 @@ func TestFormatWebhook_Output(t *testing.T) {
 		t.Fatalf("failed to unmarshal webhook JSON: %v", err)
 	}
 
-	if payload.EventID != "evt-001-uuid" {
-		t.Errorf("expected event_id 'evt-001-uuid', got %q", payload.EventID)
+	if payload.EventID != "5f0c1e2a-7b3d-4c8e-9a1f-0d2b4c6e8f10" {
+		t.Errorf("expected event_id '5f0c1e2a-7b3d-4c8e-9a1f-0d2b4c6e8f10', got %q", payload.EventID)
 	}
 	if payload.Namespace != "production" {
 		t.Errorf("expected namespace 'production', got %q", payload.Namespace)

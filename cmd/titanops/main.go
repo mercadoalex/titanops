@@ -26,6 +26,7 @@ import (
 	"github.com/mercadoalex/titanops/modules/earthworm"
 	"github.com/mercadoalex/titanops/modules/ebeecontrol"
 	ai "github.com/mercadoalex/titanops/shared/titanops-ai"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	platform "github.com/mercadoalex/titanops/shared/titanops-platform"
 )
@@ -370,25 +371,25 @@ func createExporter(cfg export.Config) export.Exporter {
 type prometheusBackend struct{ port int }
 
 func (b *prometheusBackend) Name() string                                    { return "prometheus" }
-func (b *prometheusBackend) Send(_ context.Context, _ export.Event) error    { return nil }
+func (b *prometheusBackend) Send(_ context.Context, _ events.Event) error    { return nil }
 func (b *prometheusBackend) IsEnabled() bool                                 { return true }
 
 type otlpBackend struct{ endpoint string }
 
 func (b *otlpBackend) Name() string                                    { return "otlp" }
-func (b *otlpBackend) Send(_ context.Context, _ export.Event) error    { return nil }
+func (b *otlpBackend) Send(_ context.Context, _ events.Event) error    { return nil }
 func (b *otlpBackend) IsEnabled() bool                                 { return true }
 
 type splunkBackend struct{ hecURL string }
 
 func (b *splunkBackend) Name() string                                    { return "splunk" }
-func (b *splunkBackend) Send(_ context.Context, _ export.Event) error    { return nil }
+func (b *splunkBackend) Send(_ context.Context, _ events.Event) error    { return nil }
 func (b *splunkBackend) IsEnabled() bool                                 { return true }
 
 type dynatraceBackend struct{ apiURL string }
 
 func (b *dynatraceBackend) Name() string                                    { return "dynatrace" }
-func (b *dynatraceBackend) Send(_ context.Context, _ export.Event) error    { return nil }
+func (b *dynatraceBackend) Send(_ context.Context, _ events.Event) error    { return nil }
 func (b *dynatraceBackend) IsEnabled() bool                                 { return true }
 
 type webhookBackend struct {
@@ -397,14 +398,14 @@ type webhookBackend struct {
 }
 
 func (b *webhookBackend) Name() string                                    { return "webhook" }
-func (b *webhookBackend) Send(_ context.Context, _ export.Event) error    { return nil }
+func (b *webhookBackend) Send(_ context.Context, _ events.Event) error    { return nil }
 func (b *webhookBackend) IsEnabled() bool                                 { return true }
 
 // noOpBackend is a sink that discards all events. Used in mock mode.
 type noOpBackend struct{ name string }
 
 func (b *noOpBackend) Name() string                                 { return b.name }
-func (b *noOpBackend) Send(_ context.Context, _ export.Event) error { return nil }
+func (b *noOpBackend) Send(_ context.Context, _ events.Event) error { return nil }
 func (b *noOpBackend) IsEnabled() bool                              { return true }
 
 // exporterEmitter bridges the platform kernel's EventEmitter interface to the
@@ -413,7 +414,7 @@ type exporterEmitter struct {
 	exporter export.Exporter
 }
 
-func (e *exporterEmitter) Emit(ctx context.Context, event export.Event) error {
+func (e *exporterEmitter) Emit(ctx context.Context, event events.Event) error {
 	results := e.exporter.Export(ctx, event)
 	for _, r := range results {
 		if !r.Success {

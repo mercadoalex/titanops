@@ -51,10 +51,41 @@ size limit and concurrent sends.
 
 ## CloudEvents and signed webhooks
 
-- Body: CloudEvents 1.0 structured mode. `type` is `io.titanops.event.v1`, `source` is
-  `/titanops/<module>`, `id` is the event ID, and the event is in `data`. `namespace`, `severity` and
-  `module` are also extension attributes so receivers can route without parsing `data`. An event with no ID
-  is refused, because receivers use it for idempotency.
+### Wire change in F2.2 (receivers must update)
+
+The export pipeline now carries `events.Event` (see [f2-2-event-inventory](f2-2-event-inventory.md)). The CloudEvents
+`type` string is unchanged (`io.titanops.event.v1`), but the `data` object is different, and no old-shape body is
+offered (there is no `cloudevents-v0` format). Receivers that read the earlier shape must read the new one:
+
+| Earlier `data` | Now |
+|---|---|
+| `namespace`, `node`, `pod` | `subject.namespace`, `subject.node`, `subject.pod` |
+| `severity` | `severity` (same five values) |
+| `module` | `source.module` |
+| `event_type` (for example `node_anomaly_detected`) | `event_type`, prefixed with the module (`earthworm.node_anomaly_detected`) |
+| `payload` (string, up to 64 KB) | `evidence` item of kind `legacy_payload`: `summary` is the payload cut to 1024 bytes of valid UTF-8 without control characters; `attributes` `payload_bytes` and `payload_truncated` |
+| `labels` | `labels` (values must be Kubernetes label values) |
+| none | `schema_version`, `trust_level` (`internal` for events built in the core) |
+| extensions `namespace`, `severity`, `module` | extensions `namespace`, `severity`, `trustlevel` (`module` is in `source`) |
+| `subject` was the pod or node name | `subject` is `pod/<namespace>/<pod>` and similar |
+
+The `id` is the event ID if it is a UUID v4 or v7. An emitter ID that is not (earthworm uses `ew-<nanos>`) is replaced
+by a new UUID v7, and the original is in the label `legacy_event_id`. The legacy payload is lossy: bodies over 1024
+bytes are cut. A payload that looks like a credential makes the whole event invalid, and it is not exported.
+
+The `Format: "json"` webhook body keeps the same keys as before (`event_id`, `timestamp`, `namespace`, `severity`,
+`module`, `event_type`, `node`, `pod`, `payload`, `labels`), rendered from the domain event: `event_type` has no module
+prefix, `event_id` is the original emitter ID, and `payload` is the 1024-byte summary. The Splunk, Datadog, Dynatrace,
+OTLP and Prometheus formats are rendered the same way, so their field names are unchanged and their payload text is
+the summary. The NATS subject `titanops.ollinai.events` is not part of this change: its body is still the legacy JSON.
+
+### Details
+
+- Body: CloudEvents 1.0 structured mode, produced by `events.MarshalCloudEvent` in `shared/titanops-events`.
+  `type` is `io.titanops.event.v1`, `source` is `/titanops/<module>`, `id` is the event ID, and the event is in
+  `data`. `severity`, `trustlevel` and `namespace` are extension attributes so receivers can route without parsing
+  `data`. An event with no ID is refused, because receivers use it for idempotency. An event that fails
+  `events.Check` is refused too.
 - Signing: set `WebhookConfig.SigningSecret` (base64 of 24 to 64 random bytes, optional `whsec_`
   prefix). Each request carries `webhook-id` (the event ID, stable across retries),
   `webhook-timestamp` and `webhook-signature` (`v1,` plus HMAC-SHA256 over `id.timestamp.body`). The

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	"pgregory.net/rapid"
 )
 
@@ -163,7 +164,7 @@ func TestProperty12_InvalidSeverity_Rejected(t *testing.T) {
 		// Set invalid severity.
 		invalidSeverity := rapid.StringMatching(`[A-Z][a-z]{3,10}`).Draw(t, "invalidSeverity")
 		// Ensure it's actually invalid.
-		if ValidSeverities[invalidSeverity] {
+		if events.Severity(invalidSeverity).Rank() != 0 {
 			t.Skip("generated a valid severity by chance")
 		}
 		event.Severity = invalidSeverity

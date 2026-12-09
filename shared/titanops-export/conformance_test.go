@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	"github.com/mercadoalex/titanops/shared/titanops-export/exporttest"
 )
@@ -17,7 +18,7 @@ const (
 	whsec = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
 )
 
-func checkCloudEvent(t *testing.T, body []byte, ev export.Event) {
+func checkCloudEvent(t *testing.T, body []byte, ev events.Event) {
 	t.Helper()
 	var ce map[string]any
 	if err := json.Unmarshal(body, &ce); err != nil {
@@ -28,12 +29,19 @@ func checkCloudEvent(t *testing.T, body []byte, ev export.Event) {
 			t.Errorf("required CloudEvents attribute %q missing", k)
 		}
 	}
-	if ce["specversion"] != "1.0" || ce["id"] != ev.EventID || ce["type"] != export.CloudEventType {
+	if ce["specversion"] != "1.0" || ce["id"] != ev.ID || ce["type"] != export.CloudEventType {
 		t.Errorf("unexpected envelope: specversion=%v id=%v type=%v", ce["specversion"], ce["id"], ce["type"])
 	}
 	data, _ := ce["data"].(map[string]any)
-	if data["payload"] != string(ev.Payload) || data["event_type"] != ev.EventType {
+	if data["event_type"] != ev.Type {
 		t.Errorf("data does not carry the event: %v", data)
+	}
+	if len(ev.Evidence) > 0 {
+		evid, _ := data["evidence"].([]any)
+		first, _ := evid[0].(map[string]any)
+		if len(evid) == 0 || first["summary"] != ev.Evidence[0].Summary {
+			t.Errorf("data does not carry the legacy payload evidence: %v", data["evidence"])
+		}
 	}
 }
 
@@ -45,7 +53,7 @@ func TestSinkConformance(t *testing.T) {
 				return export.NewOTLPBackend(&export.OTLPConfig{Enabled: true, Endpoint: url}, o...)
 			},
 			WantPath: "/v1/logs",
-			CheckBody: func(t *testing.T, body []byte, ev export.Event) {
+			CheckBody: func(t *testing.T, body []byte, ev events.Event) {
 				var m struct {
 					ResourceLogs []struct {
 						ScopeLogs []struct {
@@ -61,7 +69,7 @@ func TestSinkConformance(t *testing.T) {
 					len(m.ResourceLogs[0].ScopeLogs) != 1 || len(m.ResourceLogs[0].ScopeLogs[0].LogRecords) != 1 {
 					t.Fatalf("not an OTLP logs request: %v", err)
 				}
-				if got := m.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Body.StringValue; got != string(ev.Payload) {
+				if got := m.ResourceLogs[0].ScopeLogs[0].LogRecords[0].Body.StringValue; got != string(export.ToLegacy(ev).Payload) {
 					t.Errorf("payload not preserved in the log body")
 				}
 			},
@@ -89,7 +97,7 @@ func TestSinkConformance(t *testing.T) {
 			},
 			AuthHeader: "DD-API-KEY", AuthValue: func(s string) string { return s },
 			WantPath: "/api/v1/events",
-			CheckBody: func(t *testing.T, body []byte, _ export.Event) {
+			CheckBody: func(t *testing.T, body []byte, _ events.Event) {
 				var m struct {
 					Title string `json:"title"`
 					Text  string `json:"text"`
