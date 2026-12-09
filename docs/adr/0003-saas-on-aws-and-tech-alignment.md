@@ -75,7 +75,7 @@ experience, use **ECS Fargate** first and move later. See the options below.
 | Web UI | **TypeScript + React** | **Decided** |
 | eBPF kernel programs | **C** | **Decided** |
 | Scripts and utilities | **Python and Bash** (never shipped as a service) | **Decided** |
-| Infrastructure as code | **OpenTofu** (open-source fork of Terraform, same HCL). HashiCorp Terraform is no longer open source (BSL), and an open-source project that also sells a SaaS should not depend on it | **Decided** (confirm: the owner wrote "Terraform" and noted that it is no longer open source) |
+| Infrastructure as code | **OpenTofu** (open-source fork of Terraform, same HCL). HashiCorp Terraform is no longer open source (BSL), and an open-source project that also sells a SaaS should not depend on it | **Decided** (confirmed by the owner on 2026-12-08) |
 | CI/CD | **GitHub Actions** | **Decided** |
 | eBPF userspace agents | **Go** (cilium/ebpf with bpf2go). Rust only by a documented exception | **Decided** |
 
@@ -115,8 +115,9 @@ Rules that go with the decisions:
 
 ## The "Cloud API" model
 
-The owner asked for a Cloud API model so a later move to another cloud is cheap. The term is ambiguous, so
-this ADR separates three layers and says what each one is.
+The owner asked for a Cloud API model so a later move to another cloud is cheap, and confirmed that "Cloud
+API" means the **concept** (a stable interface between our stack and any cloud), not an AWS feature. This ADR
+defines the concept in three layers and applies it.
 
 | Layer | What it is | Choice |
 |---|---|---|
@@ -228,7 +229,7 @@ Costs and risks:
 2. **Database:** accept PostgreSQL as primary, and when to migrate OllinAI (the gate).
 3. **Authentication provider.**
 4. ~~GitOps tool, IaC and CI/CD~~ **Decided:** OpenTofu, GitHub Actions, push-based delivery first.
-5. **License** for the open-source parts.
+5. ~~License for the open-source parts~~ **Decided: Apache License 2.0.** Still open: the copyright holder named in `LICENSE` and `NOTICE`, and the provenance of Quack (see the plan).
 6. **Region(s)** and data-residency promises. OllinAI's design mentions cross-account residency. That is not
    audited here.
 7. **Whether the TypeScript exceptions** (eBeeControl, OllinAI backend) move to Go, and when.
