@@ -12,6 +12,7 @@ use (
 	./shared/titanops-ai
 	./shared/titanops-config
 	./shared/titanops-context
+	./shared/titanops-events
 	./shared/titanops-export
 	./shared/titanops-k8s
 	./shared/titanops-platform

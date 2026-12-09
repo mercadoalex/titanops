@@ -1,64 +1,104 @@
+// TitanOps event contract, version 1.
+//
+// This file is the single source of truth for the event that crosses a module
+// boundary. The Go domain types in shared/titanops-events and the CloudEvents
+// mapping are derived from it. See docs/adr/0001-vendor-neutral-integration.md
+// and docs/threat-model.md (B1, B4).
+//
+// Rules for this schema:
+//   - An event describes something that was observed. It is never a command.
+//   - Every field is untrusted input until the core has validated it.
+//   - There is no free-form payload. Evidence is a bounded list of small
+//     key/value records. Secrets, tokens and credentials must not be put in any
+//     field. The Go validator rejects the obvious cases, but that is a safety
+//     net, not a guarantee.
+//   - Do not remove or renumber fields. Use `reserved`. A breaking change gets a
+//     new package (titanops.events.v2) and a new CloudEvents type.
 syntax = "proto3";
-package titanops.events.v1;
 
-option go_package = "github.com/mercadoalex/titanops/shared/titanops-export";
+package titanops.events.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Severity defines the severity level of a TitanOps event.
+option go_package = "github.com/mercadoalex/titanops/shared/titanops-events/gen/titanops/events/v1;eventsv1";
+
+// Severity is the single severity scale for the platform. Modules convert their
+// own scales to this one at their edge.
 enum Severity {
-    SEVERITY_UNSPECIFIED = 0;
-    SEVERITY_INFORMATIONAL = 1;
-    SEVERITY_LOW = 2;
-    SEVERITY_MEDIUM = 3;
-    SEVERITY_HIGH = 4;
-    SEVERITY_CRITICAL = 5;
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFORMATIONAL = 1;
+  SEVERITY_LOW = 2;
+  SEVERITY_MEDIUM = 3;
+  SEVERITY_HIGH = 4;
+  SEVERITY_CRITICAL = 5;
 }
 
-// Module identifies which TitanOps module generated the event.
-enum Module {
-    MODULE_UNSPECIFIED = 0;
-    MODULE_TLAPIX = 1;
-    MODULE_EARTHWORM = 2;
-    MODULE_EBEECONTROL = 3;
-    MODULE_QUACK = 4;
-    MODULE_CORRELATION = 5;
+// TrustLevel says how much the core knows about where the event came from. It
+// never says the content is true: the content of every event is untrusted.
+enum TrustLevel {
+  // Not set. The validator rejects it.
+  TRUST_LEVEL_UNSPECIFIED = 0;
+  // The sender is not authenticated, or the event was read from a source the
+  // core cannot attribute (for example a file or a log line).
+  TRUST_LEVEL_UNAUTHENTICATED = 1;
+  // The core authenticated the channel (for example mTLS) and set
+  // Source.module from that identity. The content is still untrusted.
+  TRUST_LEVEL_CHANNEL_AUTHENTICATED = 2;
+  // The event was produced inside the core process (for example by the
+  // correlation engine).
+  TRUST_LEVEL_INTERNAL = 3;
 }
 
-// Event represents a telemetry event emitted by any TitanOps module.
-// All modules MUST populate required fields before publishing to the event bus.
+// Source identifies who emitted the event.
+message Source {
+  // Module name from the module registry (for example "tlapix"). On an ingest
+  // channel the core overwrites this from the authenticated identity. A value
+  // sent by the emitter is a claim, not a fact, unless trust_level is
+  // TRUST_LEVEL_CHANNEL_AUTHENTICATED or TRUST_LEVEL_INTERNAL.
+  string module = 1;
+  // Optional instance, such as a pod name of the emitting agent.
+  string instance = 2;
+}
+
+// Subject is the thing the event is about.
+message Subject {
+  // Kubernetes namespace. Empty for cluster-scoped subjects.
+  string namespace = 1;
+  string node = 2;
+  string pod = 3;
+  // Optional generic resource, for kinds other than node and pod.
+  string resource_kind = 4;
+  string resource_name = 5;
+}
+
+// Evidence is one small, structured observation that supports the event.
+message Evidence {
+  // Kind of evidence, lower snake case (for example "heartbeat_gap").
+  string kind = 1;
+  // One-line human summary. Plain text. Never rendered as HTML or fed to a
+  // model as an instruction.
+  string summary = 2;
+  // Bounded attributes. Keys are lower snake case.
+  map<string, string> attributes = 3;
+}
+
+// Event is the neutral event all modules emit.
 message Event {
-    // Required fields
-    string namespace = 1;                       // Kubernetes namespace where event originated
-    google.protobuf.Timestamp timestamp = 2;    // UTC, RFC 3339, millisecond precision
-    Severity severity = 3;                      // Event severity level
-    Module module = 4;                          // Source module
-    string event_type = 5;                      // Module-specific event type identifier
-    bytes payload = 6;                          // Event-specific data (max 64 KB)
-
-    // Optional fields
-    optional string node = 7;                   // Kubernetes node name
-    optional string pod = 8;                    // Kubernetes pod name
-
-    // Metadata
-    string event_id = 9;                        // UUID v4
-    map<string, string> labels = 10;            // Arbitrary key-value metadata
-}
-
-// CorrelatedIncident represents a detected correlation across multiple module events.
-message CorrelatedIncident {
-    string incident_id = 1;                     // UUID v4
-    repeated Event contributing_events = 2;     // Events that contributed to this incident
-    double confidence_score = 3;                // Confidence score (0-100)
-    string narrative = 4;                       // Human-readable incident description
-    repeated string matched_attributes = 5;     // Attributes that matched (node, pod, namespace)
-    google.protobuf.Timestamp detected_at = 6;  // When the correlation was detected
-    AutoAction recommended_action = 7;          // Recommended action if threshold met
-}
-
-// AutoAction represents an autonomous action to be executed by the platform.
-message AutoAction {
-    string action_type = 1;                     // isolate_pod, alert_operator, forensic_report
-    map<string, string> parameters = 2;         // Action-specific parameters
-    string reason = 3;                          // Human-readable reason for the action
+  // Schema version of this message. Must be 1 for this package.
+  uint32 schema_version = 1;
+  // UUID (version 4 or 7). Receivers use it for idempotency.
+  string event_id = 2;
+  // When the event happened, according to the emitter. The core checks it
+  // against its own clock (see the validator's replay window).
+  google.protobuf.Timestamp time = 3;
+  // Dotted lower-case name of what happened (for example
+  // "earthworm.heartbeat.missed").
+  string type = 4;
+  Severity severity = 5;
+  Source source = 6;
+  TrustLevel trust_level = 7;
+  Subject subject = 8;
+  repeated Evidence evidence = 9;
+  // Bounded Kubernetes-style labels for routing. Not for secrets.
+  map<string, string> labels = 10;
 }

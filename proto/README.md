@@ -1,95 +1,47 @@
-# TitanOps Event Schema (Protobuf)
+# TitanOps event schema (Protobuf)
 
-This directory contains the canonical event schema for the TitanOps platform. All modules MUST emit events conforming to this schema when publishing to the NATS event bus.
+`titanops/events/v1/events.proto` is the source of truth for the event that crosses a module boundary. The Go
+module [`shared/titanops-events`](../shared/titanops-events) holds the generated code, the domain types, validation
+and the CloudEvents mapping. Status: 🟡 Built (see [docs/f2-contract-plan.md](../docs/f2-contract-plan.md)).
 
-## Schema Registry
+The schema is not published to any registry. `buf.yaml` carries a module name for a future Buf Schema Registry entry,
+and nothing has been pushed.
 
-The schema is published to the [Buf Schema Registry](https://buf.build) at:
+## Generate and check
 
-```
-buf.build/titanops-platform/titanops-events
-```
-
-Module repos depend on this schema for code generation and breaking change detection.
-
-## Setup
-
-### Install Buf CLI
+Tools (installed once, network needed for the install only):
 
 ```bash
-brew install bufbuild/buf/buf
+go install github.com/bufbuild/buf/cmd/buf@v1.50.0
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2
 ```
 
-### Authenticate with BSR
+Then, from the repository root:
 
 ```bash
-buf registry login
+scripts/gen-events.sh           # buf lint, then regenerate shared/titanops-events/gen
+scripts/gen-events.sh --check   # buf lint, then fail if the committed generated code differs
 ```
 
-This will prompt for your buf.build username and token. Generate a token at https://buf.build/settings/user.
+`--check` runs in CI (`events-codegen` job in `.github/workflows/ci.yml`). The `protoc-gen-go` version must match
+`google.golang.org/protobuf` in `shared/titanops-events/go.mod`.
 
-### Push Schema to BSR (first time)
+## Evolution rules
 
-```bash
-cd proto
-buf dep update          # Resolve dependencies (googleapis)
-buf lint                # Verify schema correctness
-buf push                # Publish to buf.build/mercadoalex/titanops-events
-```
+1. Never remove or renumber a field. Use `reserved`.
+2. Never change a field's type. Add a new field.
+3. New fields must be safe at their zero value.
+4. New enum values can be added. Receivers reject values they do not know (`FromProto` returns an error), so a sender
+   must not use a new value before its receivers are upgraded.
+5. A breaking change gets a new package (`titanops.events.v2`) and a new CloudEvents type (`io.titanops.event.v2`),
+   published next to v1.
 
-### Detect Breaking Changes (CI)
+The golden files in `shared/titanops-events/testdata/` pin the wire format. Changing them needs `go test -update` and a
+reviewed diff.
 
-```bash
-buf breaking --against 'https://github.com/mercadoalex/titanops.git#branch=main,subdir=proto'
-```
+## Rules for event content
 
-This fails if the PR introduces backward-incompatible changes (removed fields, changed types, renumbered fields).
-
-### Generate Go Code
-
-```bash
-buf generate
-```
-
-Output goes to `../gen/proto/go/titanops/events/v1/`.
-
-## How Module Repos Depend on This Schema
-
-Each module repo adds a `buf.yaml` with a dependency:
-
-```yaml
-# In module repo: proto/buf.yaml
-version: v2
-deps:
-  - buf.build/titanops-platform/titanops-events
-```
-
-Then:
-```bash
-buf dep update    # Downloads the schema
-buf generate      # Generates typed Go/Rust code from the schema
-```
-
-## Schema Evolution Rules
-
-1. **Never remove or renumber existing fields** — use `reserved` instead
-2. **Never change a field's type** — add a new field with the new type
-3. **New fields must be `optional`** or have default-safe zero values
-4. **New enum values** can be added freely (existing code ignores unknown values)
-5. **New messages** can be added freely
-
-Breaking changes are detected automatically by `buf breaking` in CI.
-
-## File Structure
-
-```
-proto/
-├── buf.yaml              # Module config (name, lint rules, breaking rules)
-├── buf.gen.yaml          # Code generation config
-├── buf.lock              # Locked dependency versions (auto-generated)
-├── README.md             # This file
-└── titanops/
-    └── events/
-        └── v1/
-            └── events.proto  # The canonical event schema
-```
+- An event describes something observed. It is never a command.
+- Every field is untrusted until `events.Validate` accepts it. Validation bounds size and shape. It does not prove the
+  content is true.
+- Do not put secrets, tokens or credentials in any field. The validator rejects obvious cases only.

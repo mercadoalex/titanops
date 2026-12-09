@@ -2,7 +2,7 @@
 # TitanOps Release Script
 # Usage: ./scripts/release.sh [--dry-run] <component> <version>
 #
-# Components: titanops-ai, titanops-k8s, titanops-export, titanops-config,
+# Components: titanops-ai, titanops-k8s, titanops-events, titanops-export, titanops-config,
 #             correlation, gateway, helm, dashboard
 #
 # Examples:
@@ -32,6 +32,7 @@ usage() {
     echo "Components:"
     echo "  shared/titanops-ai       - AI shared library"
     echo "  shared/titanops-k8s      - Kubernetes client library"
+    echo "  shared/titanops-events   - Neutral event schema, validation, CloudEvents"
     echo "  shared/titanops-export   - Export adapter library"
     echo "  shared/titanops-config   - Configuration library"
     echo "  correlation              - Correlation engine"
@@ -70,7 +71,7 @@ validate_version() {
 validate_component() {
     local component="$1"
     case "$component" in
-        shared/titanops-ai|shared/titanops-k8s|shared/titanops-export|shared/titanops-config)
+        shared/titanops-ai|shared/titanops-k8s|shared/titanops-events|shared/titanops-export|shared/titanops-config)
             ;;
         correlation|gateway)
             ;;

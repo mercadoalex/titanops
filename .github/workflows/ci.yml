@@ -72,3 +72,32 @@ jobs:
 
       - name: Render the chart and check its RBAC
         run: scripts/check-chart-rbac.sh
+
+  events-codegen:
+    name: Event schema lint and generated code is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Keep in step with scripts/gen-events.sh and shared/titanops-events/go.mod.
+      BUF_VERSION: v1.50.0
+      PROTOC_GEN_GO_VERSION: v1.34.2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.23"
+          cache-dependency-path: "**/go.sum"
+
+      - name: Install buf and protoc-gen-go (go install, verified by sum.golang.org)
+        run: |
+          go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
+          go install "google.golang.org/protobuf/cmd/protoc-gen-go@${PROTOC_GEN_GO_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Lint the schema and check generated code
+        run: scripts/gen-events.sh --check

@@ -79,6 +79,12 @@ updates:
     commit-message:
       prefix: "chore(deps)"
   - package-ecosystem: gomod
+    directory: /shared/titanops-events
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
+  - package-ecosystem: gomod
     directory: /shared/titanops-export
     schedule:
       interval: weekly
