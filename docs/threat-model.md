@@ -220,6 +220,7 @@ The model is only useful while it matches the system. Update this page in the sa
 | Trigger | Re-check |
 |---|---|
 | The ingest channel (F3.8) or the first actuator (F4.5) is merged | B1, B3, section 8 |
+| The MCP action server or the first use of an LLM in the platform is merged | Promote section 8 to boundary B7, with a full STRIDE table |
 | A new module, endpoint, sink or action class | The boundary it crosses |
 | Any change of the autonomy level or a default mode | B3, AI-8 |
 | A control changes status (Planned, Built, Measured) | The row, and STATUS.md |
@@ -239,7 +240,7 @@ Priority is by impact on a customer cluster times how easy it is to trigger. Map
 |---|---|---|---|---|---|
 | 1 | Automated action with no approval or undo (`enforce`), driven by untrusted events | B1, B3 | Customer outage, and the product claim is "safe action" | Approval queue with expiry, undo, second independent signal, one shared guard | F4, G10, G11 |
 | 2 | OllinAI on `main` is exposed: unauthenticated collector, plaintext secrets, stub routes, IAM key, tenant from request | B5 | Cross-tenant data and cloud credential exposure | Merge #7, #8, #9, apply the Terraform change, review tenant isolation | F1.2, F1.3, F1.4, G17 |
-| 3 | Leaked Dynatrace token in ebeecontrol history | B4, B6 | A live credential, if not revoked | Confirm revocation, then rewrite history. gitleaks in ebeecontrol CI | **Proposed** (under F1.12, remaining repos), G14 |
+| 3 | Leaked Dynatrace token in ebeecontrol history | B4, B6 | A live credential, if not revoked | Confirm revocation (unverified: owner believes the trial tenant has expired, see Q6), then rewrite history or allowlist by fingerprint. gitleaks in ebeecontrol CI | **Proposed** (under F1.12, remaining repos), G14 |
 | 4 | No authenticated, rate-limited channel from agents to core. Chart NATS and gRPC open | B1 | Spoofed events | F3.8 with mTLS, allowlist and replay window | F3.8, G1, G12 |
 | 5 | Audit is in memory and not tamper-evident | B2, B3 | No accountability | PostgreSQL store, hash chain | F3.6, F3.7, G8 |
 | 6 | TLS is optional on the gateway. Tokens are long-lived and static | B2 | Credential interception and reuse | Default to TLS, OIDC with expiry, per-action roles | G3, G2, **proposed** ADR for SaaS auth |
@@ -254,12 +255,12 @@ Priority is by impact on a customer cluster times how easy it is to trigger. Map
 
 | # | Assumption or question | If wrong | Owner |
 |---|---|---|---|
-| Q1 | The six boundaries in section 1 are the right cut. The plan names six but does not list them | Regroup the tables. Threats stay | Project owner |
+| Q1 | The six boundaries in section 1 are the right cut. The plan names six but does not list them | Regroup the tables. Threats stay | Project owner. **Answered (2026-12-09):** B1 to B6 are accepted. AI stays a cross-cutting section (section 8) for now. It becomes boundary B7 "AI agents and models" in the same PR that merges the MCP action server or the first LLM-based classifier (see section 9) |
 | Q2 | A named security owner exists for this document | Review cadence has no owner | Project owner |
 | Q3 | Attackers can reach in-cluster services (any pod can call any Service), and no NetworkPolicy is applied by default | Lower the spoofing risk if a default-deny policy is shipped. There is none in the chart that I found | Platform |
 | Q4 | One module identity per module is acceptable until a customer asks for per-pod identity | Stolen certificate has a wider reach | Project owner, ADR 0004 |
 | Q5 | `dashboard/` does not render attacker-controlled HTML. **Not checked in this pass** | Add XSS to B2 as High | Platform |
-| Q6 | The Dynatrace token in ebeecontrol history is real and not yet revoked. I verified only that a string with the token prefix appears in three commits, not that it is valid | If revoked or fake, lower rank 3 | Project owner |
+| Q6 | The Dynatrace token in ebeecontrol history is real and not yet revoked. I verified only that a string with the token prefix appears in three commits, not that it is valid | If revoked or fake, lower rank 3 | Project owner. **Status (2026-12-09): unverified, owner believes the trial tenant has expired.** The owner says the tenant was a trial that expires after some days and that they no longer use Dynatrace's closed-source product, so the token is probably dead. This is a belief, not a check. Rank 3 is not lowered until verified. **Verification:** log in to the tenant, or confirm it no longer exists. Do not test the leaked token against the vendor. If the tenant is gone, the token is dead: record the date here and lower rank 3. The history rewrite then becomes optional hygiene, still worthwhile so scanners stop flagging it, or add a gitleaks allowlist entry by fingerprint instead |
 | Q7 | OllinAI #7 is not merged. Based on `origin/main` of the local clone, which may be stale | Update B5 | OllinAI owner |
 | Q8 | The kernel, container runtime and Kubernetes control plane are trusted | A node escape defeats Zone 1 and Zone 2 separation | Customer |
 | Q9 | Customer-side receivers verify webhook signatures | Forged events accepted downstream | Customer, documented in export-sinks |

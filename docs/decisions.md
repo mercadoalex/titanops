@@ -74,6 +74,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the dec
 | X3 | Fine-grained controls everywhere: authentication and least privilege for Earthworm, Quack and Tlapix | Decided. In progress: authentication merged in Earthworm (#7, #8), Quack (#3) and Tlapix (#3). Quack privileges, image digests and TLS are not done | Several endpoints accept unauthenticated writes | [plan F1.5 to F1.8](plan-security-wiring-apis.md) |
 | X4 | Safe by default: observe or dry-run, enforce opt-in, "skipped" is never "success" | Decided | | [safety defaults](safety-defaults.md) |
 | X5 | A threat model exists before any production claim | Decided. v0.1 written 2026-12-09, awaiting review | Six trust boundaries proposed in the document (the plan did not list them). Not independently reviewed | [threat model](threat-model.md), [plan F1.11](plan-security-wiring-apis.md) |
+| X6 | Threat model boundaries B1 to B6 are accepted (2026-12-09). AI stays a cross-cutting section until the MCP action server or the first LLM-based classifier is merged. That PR promotes it to boundary B7 "AI agents and models" with a full STRIDE table | Decided | A full STRIDE table today would describe components that do not exist and look stronger than the system is | [threat model](threat-model.md) (Q1, sections 8 and 9) |
 
 ## Open questions
 
