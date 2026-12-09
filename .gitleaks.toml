@@ -12,3 +12,10 @@ condition = "AND"
 paths = ['''shared/titanops-export/signing_test\.go$''']
 regexTarget = "match"
 regexes = ['''MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''']
+
+[[allowlists]]
+description = "Fake secret-looking value that the ingest test sends to prove the validator rejects it (not a credential)"
+condition = "AND"
+paths = ['''correlation/ingest_test\.go$''']
+regexTarget = "match"
+regexes = ['''token=abcd1234efgh''']
