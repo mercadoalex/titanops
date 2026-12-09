@@ -20,17 +20,17 @@ Labels: 🟢 measured, 🟡 built (code and tests exist, not run end to end), �
 |---|---|---|---|---|
 | 1 | **F2.1** `shared/titanops-events`: proto schema, generated Go, domain types, validation, protobuf codec, CloudEvents mapping, golden and property tests, CI check that generated code is current | titanops | none | 🟡 this PR |
 | 2 | **F2.2** Migrate `export.Event` (and its validator and CloudEvents code), `correlation` types and `gateway` types to `titanops-events`. Edge converters for the old shapes. New incident type (confidence 0 to 100, UUID v7 id, replacing `inc-<UnixNano>`). Adds a UUID v7 generator to `titanops-events` | titanops | 1 | 🟡 split into four chained PRs (2a to 2d), partial (see "State after PR 2") |
-| 3a | **F2.3** tlapix: convert output to the neutral event (severity scale 0 to 3 to the five levels) | tlapix | 1 released as a tag | ⚪ |
-| 3b | **F2.3** quack: same | quack | 1 released as a tag | ⚪ |
-| 3c | **F2.3** earthworm: same (severity 0 to 5 and free strings) | earthworm | 1 released as a tag | ⚪ |
-| 3d | **F2.3** db-sensor-operator: same | db-sensor-operator | 1 released as a tag | ⚪ |
+| 3a | **F2.3** tlapix: convert output to the neutral event (severity scale 0 to 3 to the five levels) | tlapix | `shared/titanops-events/v0.2.0` tag | 🟡 Built, branch `feat/f2-3-neutral-event`, commit `1d7e69c`, not pushed, not merged, not run end to end. Only action events wired; analyzer mappers not called. |
+| 3b | **F2.3** quack: same | quack | `shared/titanops-events/v0.2.0` tag | 🟡 Built, branch `feat/f2-3-neutral-event`, commit `f0c74bf`, not pushed, not merged, not run end to end. |
+| 3c | **F2.3** earthworm: same (severity 0 to 5 and free strings) | earthworm | `shared/titanops-events/v0.2.0` tag | 🟡 Built, branch `feat/f2-3-neutral-event`, commit `f0ed568`, not pushed, not merged, not run end to end. Causal chains not mapped. |
+| 3d | **F2.3** db-sensor-operator: same | db-sensor-operator | `shared/titanops-events/v0.2.0` tag | 🟡 Built, branch `feat/f2-3-neutral-event`, commit `5d6388c`, not pushed, not merged, not run end to end. Phase change event not done; envtest suite not run. |
 | 4a | **F2.4** API standard document (`docs/api-standard.md`) and OpenAPI file for the existing gateway routes. No behavior change | titanops | none (can start in parallel with 2) | ⚪ Proposal written ([api-standard](api-standard.md), [OpenAPI](../api/openapi/titanops-v1.yaml)), proposal only, OpenAPI linted manually |
 | 4b | **F2.4** Gateway `/v1`: problem+json errors, cursor pagination, `Idempotency-Key`, `DisallowUnknownFields`, `/livez` and `/readyz`. Old `/api/*` kept for one release, then removed | titanops | 2, 4a | ⚪ |
 | 4c | **F2.4** Generated TypeScript client in `dashboard/` replaces the hand-copied types | titanops | 4b | ⚪ |
 | 5 | **F2.5** OllinAI: real endpoints and API-key authentication. The titanops adapter is aligned to them | ollinai, titanops | 2, and the OllinAI stub decision (S9, plan section 4) | ⚪ |
 
 Each PR leaves `main` green. PRs 3a to 3d are independent of each other and can run in parallel after a
-`shared/titanops-events/v0.1.0` tag exists. Without the tag, a sibling repo can test against a local checkout with a
+`shared/titanops-events` tag exists (the sibling repos use `v0.2.0`). Without the tag, a sibling repo can test against a local checkout with a
 `replace` directive, but cannot merge that.
 
 ### Known limits of the v1 schema
@@ -43,6 +43,50 @@ must confirm, for each of tlapix, quack, earthworm and db-sensor-operator, that 
 `trust_level` and `source.module` on the wire are claims. F2.2 must call `events.ApplyIdentity` and then
 `events.CheckWire` on every event from outside the core, with a test that an `internal` claim is replaced or rejected.
 Nothing authenticates a sender until F3.8.
+
+### State after PR 3a to 3d (F2.3, 🟡 built, not run end to end)
+
+Each sibling repo has a branch `feat/f2-3-neutral-event`. **None is pushed or merged.** All four depend on
+`shared/titanops-events/v0.2.0` (tag at titanops `71721f5`). The Go repos resolved it from the Go proxy without a
+`replace`. tlapix is Rust and ports the validation, CloudEvents and UUID v7 code, checked against the Go goldens and a
+screen reference table.
+
+| Repo | Commit | Event types | Severity mapping |
+|---|---|---|---|
+| quack | `f0c74bf` | `quack.priority.decided`, `quack.safe_mode.entered`, `quack.metrics.query_failed` | decision applied `informational`, not applied `low`, safe mode and query failure `medium` |
+| earthworm | `f0ed568` | `earthworm.heartbeat.gap` | warning `medium`, critical `high`, unknown fails |
+| db-sensor-operator | `5d6388c` | `db_sensor_operator.alert.fired` | warning `medium`, critical `high` |
+| tlapix | `1d7e69c` | `tlapix.certificate.risk_detected`, `.protected`, `.isolated`, `tlapix.renewal.executed`, `tlapix.renewal.failed`, `tlapix.action.failed`, `tlapix.certificate.expiring` (mapper only) | 0 to 3 maps to `low`, `medium`, `high`, `critical`; unknown fails; `informational` is not produced |
+
+Common behavior:
+
+- Default mode is `disabled`: no queue, task or network call. Other modes are `dryrun` or `log` (varies by repo) and
+  `http`. An unknown mode stops startup.
+- Configuration comes from `TITANOPS_EVENTS_MODE`, `TITANOPS_EVENTS_URL` and `TITANOPS_EVENTS_TOKEN_FILE`. HTTP needs
+  `https` (or `http` on loopback only), a readable token file, and follows no redirect. No token means no request.
+- Every event is `trust_level: unauthenticated`. An emitter refuses `internal`. Each event passes `events.Check` (or the
+  Rust port) before it is sent. Delivery is through a bounded queue of 64 that drops and counts on overflow.
+- Free text is sanitized (control and format characters, UTF-8 safe truncation) and an event with a secret-like key or
+  value is dropped.
+
+Not done, so **H1 is still not met**:
+
+- Nothing receives these events. The gateway has no ingest endpoint (F3) and senders are not authenticated (F3.8). The
+  HTTP emitters were tested against local mock servers only.
+- The in-repo modules (earthworm, ebeecontrol, ollinai under `modules/`), `eval/runner` and `testutil` still build
+  `export.Event`. `export.FromLegacy` and `export.ToLegacy` stay until no caller remains.
+- db-sensor-operator phase change event, earthworm causal chains and the tlapix near-expiry and shadow-risk events are
+  not emitted. The db-sensor-operator envtest suite did not run (no etcd binary), so its controller wiring is only
+  compile-checked.
+- In the sandbox, `go-licenses` failed on the Go 1.26 stdlib in the Go repos (also on the base commit) and `govulncheck`
+  reports only stdlib findings that are the same as on base. Licenses were checked by hand.
+
+### Known limit confirmed: measurements as strings
+
+The v1 limit above holds for all four modules. Strings in evidence attributes fit: quack, earthworm and
+db-sensor-operator carry seconds as strings (for example `gap_seconds`, `value_seconds`, `threshold_seconds`), and tlapix
+carries days to expiry and risk levels as strings (`days_to_expiry`, `risk_level`). No typed field is needed, so v1 stays
+as it is. The cost is that a receiver cannot compare values without parsing them.
 
 ### What can run offline here
 
@@ -96,7 +140,7 @@ In this environment the install worked because the Go proxy was reachable, so th
 
 - `titanops-export`, `correlation` and `gateway` still use their own types (PR 2, see "State after PR 2"). Until then
   there are still several event definitions in the repository, so **H1 is not met**.
-- No module emits this event yet (PR 3a to 3d).
+- No module emitted this event in PR 1. See "State after PR 3a to 3d" for the sibling repos.
 - `buf breaking` was not enabled in PR 1. It is enabled now (job `events-codegen`: against `main` on PRs, against the
   previous commit on pushes to `main`). The golden protobuf files must also keep decoding.
 - The CI job has not run on GitHub Actions. It ran locally with buf v1.50.0.
@@ -120,8 +164,7 @@ Not done, so **H1 is not met** (one event schema is not yet the only one in use)
 
 - The in-repo modules (earthworm, ebeecontrol, ollinai), `eval/runner` and `testutil` still build `export.Event`. It is
   converted at `kernel.Emit`. Moving them is F2.3 for the modules.
-- The module repos tlapix, quack, earthworm (its own repo) and db-sensor-operator: F2.3, after the
-  `shared/titanops-events` tag is released.
+- The module repos tlapix, quack, earthworm (its own repo) and db-sensor-operator: built on branches, see "State after PR 3a to 3d".
 - REST `AutonomousAction`, `AuditEntry` (confidence 0 to 1) and the dashboard copies of the REST types: F2.4b and F2.4c.
 - The NATS body of `titanops.ollinai.events` and the module payload structs inside `legacy_payload` evidence.
 - The gateway has no event ingest endpoint and nothing calls `Engine.Ingest` or `CorrelationStore.AddIncident` in
