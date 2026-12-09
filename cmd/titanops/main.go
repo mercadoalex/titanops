@@ -222,6 +222,11 @@ func main() {
 
 	// 6. Create API gateway (serves dashboard and exposes platform state)
 	gw := gateway.NewGateway()
+	limits, err := gateway.LimitsFromEnv(os.Getenv)
+	if err != nil {
+		log.Fatalf("gateway rate limits: %v", err)
+	}
+	gwAuth.SetLimits(limits)
 	gw.SetAuthenticator(gwAuth)
 	log.Println("API gateway initialized")
 
@@ -274,14 +279,30 @@ func main() {
 		MaxHeaderBytes:    16 << 10,
 	}
 
+	tlsCfg, err := gateway.OSTLSConfigFromEnv()
+	if err != nil {
+		log.Fatalf("gateway TLS: %v", err)
+	}
+	server.TLSConfig = tlsCfg
+	if w := gateway.PlainHTTPWarning(cfg.HTTPAddr, tlsCfg != nil, os.Getenv); w != "" {
+		log.Printf("WARN: %s", w)
+	}
+
 	// Channel to signal shutdown
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
 
 	// Start server in background
 	go func() {
-		log.Printf("HTTP server listening on %s", cfg.HTTPAddr)
-		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		var err error
+		if tlsCfg != nil {
+			log.Printf("HTTPS server listening on %s (min TLS %#x)", cfg.HTTPAddr, tlsCfg.MinVersion)
+			err = server.ListenAndServeTLS("", "") // certificates are in TLSConfig
+		} else {
+			log.Printf("HTTP server listening on %s", cfg.HTTPAddr)
+			err = server.ListenAndServe()
+		}
+		if err != nil && err != http.ErrServerClosed {
 			log.Fatalf("HTTP server error: %v", err)
 		}
 	}()

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -77,6 +78,7 @@ type credential struct {
 type Authenticator struct {
 	creds    []credential
 	disabled bool
+	rl       *rateLimiter
 }
 
 // Environment variables read by AuthenticatorFromEnv.
@@ -234,13 +236,43 @@ func (a *Authenticator) Require(min Role, next http.Handler) http.Handler {
 			http.Error(w, "authentication is not configured", http.StatusServiceUnavailable)
 			return
 		}
+		ip := a.rl.clientIP(r)
+		if a.rl != nil {
+			// Block callers that keep failing before looking at their token at all.
+			if ok, wait := a.rl.fail.peek(ip); !ok {
+				log.Printf("auth: rate limited ip=%s reason=too_many_failed_auth path=%q", ip, r.URL.Path)
+				tooMany(w, wait)
+				return
+			}
+			if ok, wait := a.rl.ip.take(ip); !ok {
+				log.Printf("auth: rate limited ip=%s reason=ip_rate path=%q", ip, r.URL.Path)
+				tooMany(w, wait)
+				return
+			}
+		}
 		id, ok := a.authenticate(r)
 		if !ok {
+			if a.rl != nil {
+				a.rl.fail.take(ip)
+			}
+			// Never log the token. The identity is unverified: it is only what the
+			// caller says it is, via X-Titanops-Identity, and is sanitised.
+			log.Printf("auth: failed ip=%s claimed_identity=%s status=401 method=%s path=%q",
+				ip, claimedIdentity(r), r.Method, r.URL.Path)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="titanops"`)
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
+		if a.rl != nil {
+			if ok, wait := a.rl.identity.take(id.ID); !ok {
+				log.Printf("auth: rate limited ip=%s identity=%s reason=identity_rate path=%q", ip, id.ID, r.URL.Path)
+				tooMany(w, wait)
+				return
+			}
+		}
 		if id.Role.rank() < min.rank() {
+			log.Printf("auth: forbidden ip=%s identity=%s status=403 role=%s required=%s method=%s path=%q",
+				ip, id.ID, id.Role, min, r.Method, r.URL.Path)
 			http.Error(w, "forbidden: requires role "+string(min), http.StatusForbidden)
 			return
 		}
@@ -259,4 +291,13 @@ func setSecurityHeaders(w http.ResponseWriter) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
+}
+
+// claimedIdentity returns the unverified identity a caller names in X-Titanops-Identity,
+// or "unknown" when absent or not a valid identity string (which also blocks log injection).
+func claimedIdentity(r *http.Request) string {
+	if v := r.Header.Get("X-Titanops-Identity"); idRe.MatchString(v) {
+		return v
+	}
+	return "unknown"
 }

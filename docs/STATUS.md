@@ -36,7 +36,7 @@ Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints 
 | Event schema (protobuf) | 🟡 Built | `proto/` |
 | Correlation engine library | 🟡 Built | Not yet fed events by `cmd/titanops` |
 | Correlation running in the platform binary | ⚪ Planned | `cmd/titanops/main.go` creates the engine but nothing calls `Ingest` |
-| REST gateway | 🟡 Built | In-memory stores; module health is seeded, not read from the kernel. Bearer-token authentication with viewer and operator roles ([gateway-auth](gateway-auth.md)) |
+| REST gateway | 🟡 Built | In-memory stores; module health is seeded, not read from the kernel. Bearer-token authentication with viewer and operator roles, optional TLS, failed-login log and rate limits ([gateway-auth](gateway-auth.md)) |
 | Dashboard | 🟡 Built | Polls the gateway; shows seeded health |
 | Export library (OTLP, Splunk HEC, Dynatrace, Datadog, signed CloudEvents webhook) | 🟡 Built | Real HTTP transport with network rules and a conformance suite ([export-sinks](export-sinks.md)). Not run against a real vendor. Prometheus still only formats text |
 | Export in the platform binary | ⚪ Planned | `cmd/titanops` wires placeholder backends |

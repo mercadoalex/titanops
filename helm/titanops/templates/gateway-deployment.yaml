@@ -44,6 +44,43 @@ spec:
             - name: TITANOPS_GATEWAY_TOKENS_FILE
               value: /etc/titanops/gateway-auth/{{ .Values.gateway.auth.secretKey }}
             {{- end }}
+            {{- with .Values.gateway.tls }}
+            {{- if .existingSecret }}
+            - name: TITANOPS_GATEWAY_TLS_CERT_FILE
+              value: /etc/titanops/gateway-tls/tls.crt
+            - name: TITANOPS_GATEWAY_TLS_KEY_FILE
+              value: /etc/titanops/gateway-tls/tls.key
+            - name: TITANOPS_GATEWAY_TLS_MIN_VERSION
+              value: {{ .minVersion | quote }}
+            {{- if .clientCAKey }}
+            - name: TITANOPS_GATEWAY_TLS_CLIENT_CA_FILE
+              value: /etc/titanops/gateway-tls/{{ .clientCAKey }}
+            {{- end }}
+            {{- else if .behindTlsProxy }}
+            - name: TITANOPS_GATEWAY_BEHIND_TLS_PROXY
+              value: "true"
+            {{- end }}
+            {{- end }}
+            {{- with .Values.gateway.rateLimit }}
+            - name: TITANOPS_GATEWAY_RATE_IP_RPS
+              value: {{ .ipRps | quote }}
+            - name: TITANOPS_GATEWAY_RATE_IP_BURST
+              value: {{ .ipBurst | quote }}
+            - name: TITANOPS_GATEWAY_RATE_IDENTITY_RPS
+              value: {{ .identityRps | quote }}
+            - name: TITANOPS_GATEWAY_RATE_IDENTITY_BURST
+              value: {{ .identityBurst | quote }}
+            - name: TITANOPS_GATEWAY_RATE_FAIL_PER_MIN
+              value: {{ .failPerMin | quote }}
+            - name: TITANOPS_GATEWAY_RATE_FAIL_BURST
+              value: {{ .failBurst | quote }}
+            - name: TITANOPS_GATEWAY_RATE_MAX_KEYS
+              value: {{ .maxKeys | quote }}
+            {{- if .trustedProxies }}
+            - name: TITANOPS_GATEWAY_TRUSTED_PROXIES
+              value: {{ join "," .trustedProxies | quote }}
+            {{- end }}
+            {{- end }}
             - name: TITANOPS_GATEWAY_PORT
               value: {{ .Values.gateway.port | quote }}
             - name: TITANOPS_CORRELATION_URL
@@ -51,31 +88,64 @@ spec:
             - name: TITANOPS_EVENT_BUS_URL
               value: "nats://{{ include "titanops.fullname" . }}-event-bus:{{ .Values.eventBus.port }}"
           livenessProbe:
+            {{- if .Values.gateway.tls.clientCAKey }}
+            # kubelet cannot present a client certificate, so with mTLS only the port is checked.
+            tcpSocket:
+              port: {{ .Values.gateway.port }}
+            {{- else }}
             httpGet:
               path: /healthz
               port: {{ .Values.gateway.port }}
+              {{- if .Values.gateway.tls.existingSecret }}
+              scheme: HTTPS
+              {{- end }}
+            {{- end }}
             initialDelaySeconds: 10
             periodSeconds: 15
           readinessProbe:
+            {{- if .Values.gateway.tls.clientCAKey }}
+            # kubelet cannot present a client certificate, so with mTLS only the port is checked.
+            tcpSocket:
+              port: {{ .Values.gateway.port }}
+            {{- else }}
             httpGet:
               path: /readyz
               port: {{ .Values.gateway.port }}
+              {{- if .Values.gateway.tls.existingSecret }}
+              scheme: HTTPS
+              {{- end }}
+            {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
-          {{- if .Values.gateway.auth.existingSecret }}
+          {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret }}
           volumeMounts:
+            {{- if .Values.gateway.auth.existingSecret }}
             - name: gateway-auth
               mountPath: /etc/titanops/gateway-auth
               readOnly: true
+            {{- end }}
+            {{- if .Values.gateway.tls.existingSecret }}
+            - name: gateway-tls
+              mountPath: /etc/titanops/gateway-tls
+              readOnly: true
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.gateway.resources | nindent 12 }}
-      {{- if .Values.gateway.auth.existingSecret }}
+      {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret }}
       volumes:
+        {{- if .Values.gateway.auth.existingSecret }}
         - name: gateway-auth
           secret:
             secretName: {{ .Values.gateway.auth.existingSecret }}
             defaultMode: 0440
+        {{- end }}
+        {{- if .Values.gateway.tls.existingSecret }}
+        - name: gateway-tls
+          secret:
+            secretName: {{ .Values.gateway.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
       {{- end }}
 ---
 apiVersion: v1
