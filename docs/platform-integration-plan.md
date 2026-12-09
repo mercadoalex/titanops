@@ -41,7 +41,7 @@ We ARE building:
 - Autonomous eBPF-powered capabilities that generate insights
 - AI that makes decisions without humans
 - Actions that execute at kernel speed
-- A correlation layer that connects signals no single tool can see
+- A correlation layer that connects signals from several domains
 
 ---
 
@@ -237,13 +237,7 @@ Correlation Engine:
 
 ### Why This Is the Moat
 
-No single observability tool can do this because:
-- Datadog doesn't have eBPF-based deception
-- Grafana doesn't have autonomous certificate renewal
-- Splunk doesn't have kernel-level scheduling
-- VictoriaMetrics doesn't have AI-driven action execution
-
-The correlation of signals across these domains is unique. That's what you charge for.
+Each capability has open-source or commercial alternatives (see the README comparison, with sources). The bet is the combination: correlated high-precision signals, a human-approved response, Apache-2.0 licensing and vendor neutrality. That is a design goal, not a shipped result (see [STATUS](STATUS.md)).
 
 ---
 
@@ -321,9 +315,9 @@ All backend modules now live in the `titanops/` monorepo under `modules/`. Each 
 
 ## Key Principle
 
-> "We don't replace your observability stack. We give it superpowers."
+> "We don't replace your observability stack. We add a safe-action layer next to it."
 
-The customer keeps Grafana, keeps Prometheus, keeps their alerts. They add our modules and suddenly their cluster has autonomous certificate management, deception-based threat detection, AI scheduling, and heartbeat monitoring — all feeding into the tools they already trust.
+The customer keeps Grafana, keeps Prometheus, keeps their alerts. They add our modules and their cluster gains, as the modules mature, autonomous certificate management, deception-based threat detection, AI scheduling, and heartbeat monitoring — all feeding into the tools they already trust.
 
 ---
 

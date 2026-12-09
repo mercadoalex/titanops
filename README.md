@@ -6,7 +6,7 @@
 
 > "Your observability stack tells you what's wrong. TitanOps fixes it."
 
-TitanOps is a platform of autonomous, eBPF-powered modules that plug into your existing observability stack and add capabilities no single tool can provide: kernel-level health monitoring, autonomous certificate management, deception-based threat detection, AI-driven CPU scheduling, and deployment risk intelligence — all correlated in real time.
+TitanOps is an open-source (Apache-2.0) platform of eBPF-oriented modules that plug into your existing observability stack and add a safe-action layer: kernel-level health monitoring, certificate management, deception-based threat detection, CPU scheduling, and deployment risk intelligence, correlated and, by design, acted on only with human approval. Most of this is still being built; see [STATUS](docs/STATUS.md) for what works today.
 
 > [!NOTE]
 > **Project status: early development, not production ready.** The text below describes the target design. Each capability is labeled by what exists today:
@@ -210,28 +210,39 @@ This eliminates:
 
 ### The Moat
 
-The correlation of signals across kernel health, certificate security, deception-based threat detection, CPU scheduling, and deployment risk is unique. No single observability vendor covers all these domains at kernel depth with autonomous action.
+Each capability on its own has open-source and commercial alternatives (see the comparison below). The bet is the combination: high-precision signals (decoys, kernel, certificates, changes), correlated in one place, with a human-approved response, under Apache-2.0 and vendor-neutral. This is a design goal. The correlation engine is a library that the platform binary does not feed yet (see [STATUS](docs/STATUS.md)). See [strategy](docs/strategy-positioning.md).
 
 ---
 
 ## Comparison
 
-> ⚠️ **Under review.** The "TitanOps" column describes the target design (see [STATUS](docs/STATUS.md)), and the competitor columns have not yet been checked against current vendor documentation. Several of those products ship eBPF-based features. Treat this table as a draft until sources are added.
+> Last checked: 2026-12-09. Competitor cells list only what vendor documentation or project pages state (sources below). Where we could not verify a claim, the cell says **not verified**. An empty feature in a cell means "not found in the sources we read", not "does not exist". The TitanOps column uses the [STATUS](docs/STATUS.md) labels: 🟢 Measured, 🟡 Built (unit-tested code, not shown end to end on a real cluster), ⚪ Planned.
 
 | Capability | Datadog | Grafana | Splunk | Falco | **TitanOps** |
 |------------|---------|---------|--------|-------|-------------|
-| eBPF kernel observation | ❌ | ❌ | ❌ | ✅ | ✅ |
-| Autonomous certificate renewal | ❌ | ❌ | ❌ | ❌ | ✅ (Tlapix) |
-| Deception-based threat detection | ❌ | ❌ | ❌ | ❌ | ✅ (eBeeControl) |
-| AI-driven CPU scheduling | ❌ | ❌ | ❌ | ❌ | ✅ (Quack) |
-| Cluster heartbeat + auto-remediation | ❌ | ❌ | ❌ | ❌ | ✅ (Earthworm) |
-| Deployment risk scoring + DORA | Partial | ❌ | Partial | ❌ | ✅ (OllinAI) |
-| Cross-module signal correlation | ✅ (within own data) | ✅ (within own data) | ✅ (within own data) | ❌ | ✅ (across kernel domains) |
-| Local-first AI (no cloud required) | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Works with YOUR existing stack | ❌ (replaces it) | ❌ (replaces it) | ❌ (replaces it) | ✅ | ✅ |
-| Autonomous action execution | ❌ | ❌ | ❌ | Partial | ✅ |
+| eBPF kernel observation | Yes: Workload Protection uses an eBPF agent on Linux [1] | Yes: Beyla does eBPF auto-instrumentation, donated to OpenTelemetry as OBI [2] | Not verified | Yes: eBPF-based runtime detection [3] | 🟡 eBPF probe sources exist (Earthworm, Tlapix); ⚪ the loaders do not load them yet |
+| Certificate renewal | Not verified | Not verified | Not verified | Not its scope | ⚪ Planned (Tlapix). Analysis rules are 🟡; ACME renewal is not implemented. cert-manager already renews certificates in Kubernetes [4] |
+| Deception / honeytokens | Not verified | Not verified | Not verified | Not its focus | 🟡 Honeytoken Secrets are created but not mounted where Tetragon watches; ⚪ live event stream. Koney (AGPL-3.0) is an open-source Kubernetes deception operator [6] |
+| CPU scheduling | Not verified | Not verified | Not verified | Not its scope | 🟡 sched_ext scheduler built (Quack); 🟢 priority gain reported by the author on one EKS run; ⚪ AI decisions are not applied to the scheduler. Gthulhu already does Kubernetes-aware sched_ext scheduling with eBPF [5] |
+| Cluster heartbeat + remediation | Not verified | Not verified | Not verified | Not its focus (see Talon below) | 🟡 Heartbeat server and remediation (cordon, pod restart) built (Earthworm), run on simulated data, no guardrails yet |
+| Deployment risk scoring + DORA | Not verified | Not verified | Not verified | Not its scope | 🟡 Built (OllinAI); some pages use sample data; ⚪ platform adapter |
+| Cross-module signal correlation | Correlates security signals with its own metrics, traces and logs [1]. Other cases not verified | Not verified | Not verified | Not verified | 🟡 Correlation engine is a library; ⚪ not running in the platform binary |
+| Local-first AI (no cloud required) | Not verified | Not verified | Not verified | Not applicable (rule-based) | ⚪ Planned. The local inference stub returns the mean of its inputs, not a model score |
+| Works alongside your existing stack | Not verified | Not verified | Not verified | Not verified | 🟡 Export library built (OTLP, Splunk HEC, Datadog, Dynatrace, webhook); ⚪ not wired into the platform binary |
+| Automated response actions | Yes: the agent can terminate a process or container, or block traffic with an eBPF filter, automated or manual [1] | Not verified | Not verified | Core Falco detects; Falco Talon reacts to Falco events in Kubernetes [3] | ⚪ Planned. The production executor is a no-op; Earthworm remediation is 🟡 without guardrails |
 
-**Key differentiator**: TitanOps doesn't replace your observability stack — it gives it superpowers. Keep Grafana, keep Prometheus, keep your alerts. Add TitanOps and your cluster gains autonomous capabilities that no single vendor provides.
+**Sources**
+
+1. Datadog Workload Protection: <https://docs.datadoghq.com/security/workload_protection/>
+2. Grafana Beyla: <https://grafana.com/docs/beyla/latest/>
+3. Falco Talon: <https://github.com/falcosecurity/falco-talon>
+4. cert-manager: <https://cert-manager.io/docs/>
+5. Gthulhu: <https://github.com/gthulhu/gthulhu>
+6. Koney: <https://github.com/dynatrace-oss/koney>
+
+Splunk could not be checked, so every Splunk cell is unverified. Corrections are welcome as pull requests with a source link.
+
+**Positioning**: TitanOps does not replace your observability stack (see [ADR 0001](docs/adr/0001-vendor-neutral-integration.md)). Keep Grafana, Prometheus and your alerts. TitanOps aims to add a safe-action layer next to them. It does not try to compete on AI root-cause analysis. The differentiation is the combination of signals, human-approved response, Apache-2.0 licensing and neutrality, and most of it is not built yet.
 
 ---
 
