@@ -313,7 +313,7 @@ guía, no un estudio de mercado.
 | Tu experiencia (AWS, Kubernetes, eBPF, observabilidad) | **Alta** | Es lo que mejor distingue a un proyecto pequeño. Poca gente reúne las cuatro |
 | eBPF y conocimiento del kernel | Alta, pero no única | Tetragon, Falco, Coroot y OBI son comunes. Lo raro es lo que haces **con** eso |
 | CDC (Lactifluus + Debezium) | **Rara.** Valor desconocido | No vi competidores directos. Falta saber si alguien lo quiere |
-| Engaño (eBeeControl + Koney) | Media | Koney es del dominio público. La parte nuestra es la respuesta |
+| Engaño (eBeeControl + Koney) | Media | Koney ya existe (Dynatrace, AGPL). La parte nuestra es la respuesta |
 | IA | Común | Todos tienen agentes. Distingue **cómo** se les deja actuar |
 | Cambios de despliegue (OllinAI) | Débil sola | Espacio concurrido. Útil como contexto |
 | Scheduler (Quack) | Media | Gthulhu ya está ahí |
