@@ -20,8 +20,8 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the dec
 | P4 | Do not compete on AI root-cause analysis | Decided | Datadog, Dynatrace, Komodor, Metoro and open-source agents already do. The aim is not to win that market | [strategy](strategy-positioning.md) |
 | P5 | Differentiate by the combination: high-precision signals (decoys, kernel, data changes), correlated, with human-approved response, open source (Apache-2.0), neutral | Agreed in principle | No single item is unique. The combination and its delivery might be | [strategy §9](strategy-positioning.md) |
 | P6 | Position as the safe-action layer. Autonomy ladder L0 to L4 | Proposed | Investigation is crowded. Governing the action is less so (unverified for some open-source agents) | [strategy §4](strategy-positioning.md) |
-| P7 | Pair A (safe hands for AI agents) as identity, pair B (decoys for the agent era) as the first demo, pair C (data changes) as a two-week exploration. Pair D later | Proposed | Plays a small table well. Complements agent frameworks | [strategy §14](strategy-positioning.md) |
-| P8 | One main wedge plus one time-boxed exploration. Main: deception and safe response (eBeeControl). Exploration: data changes (Lactifluus). Later: AI workloads | Agreed in principle | A small team cannot split evenly | [strategy §10](strategy-positioning.md) |
+| P7 | Pair A (safe hands for AI agents) as identity, pair B (decoys for the agent era) as the first demo, pair C (data changes) as a two-week exploration. Pair D later | Decided (2026-12-08) | Plays a small table well. Complements agent frameworks | [strategy §14](strategy-positioning.md) |
+| P8 | One main wedge plus one time-boxed exploration. Main: deception and safe response (eBeeControl), which is pair B. Exploration: data changes (Lactifluus), which is pair C. Later: AI workloads | Decided (2026-12-08) | A small team cannot split evenly | [strategy §10](strategy-positioning.md) |
 | P9 | eBeeControl builds on Koney and Tetragon and integrates with Koney only through its Kubernetes resources | Proposed | Saves M2. AGPL rules out copying or importing. The wedge plan is not edited yet | [strategy §13](strategy-positioning.md) |
 
 ## Architecture
@@ -81,7 +81,6 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the dec
 |---|---|---|
 | Is Cilium allowed on EKS Auto Mode? | Cluster build | Check the AWS docs or a test cluster. Standard EKS if not |
 | Who wrote Quack's scheduler and service code, and where did SCX_MUS come from? | Quack licensing | Answer from the owner and the "patos" team |
-| Pairs A, B and C as proposed? | Strategy and pitch | Confirm |
 | Is OpenShift supported? arm64? | Support matrix | Decide with the first customer |
 | Does the Koney integration replace milestone M2 of the wedge plan? | The wedge plan | Edit `WEDGE-E2E.md` |
 | Which authentication provider for the SaaS? | SSO work | Needs its own ADR |

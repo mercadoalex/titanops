@@ -328,7 +328,11 @@ guía, no un estudio de mercado.
 | **C. Datos que cambian** | CDC + cambios de despliegue + eventos de kernel | "¿Qué datos cambiaron después de este despliegue?" Correlacionar un rollout con ráfagas de escrituras, cambios de esquema o borrados masivos | Sin competidores directos que yo haya visto. **Pero** el CDC solo ve escrituras, y hoy Lactifluus cubre solo PostgreSQL | Lactifluus sobre PostgreSQL en kind + un despliegue + un evento neutral. 2 semanas |
 | **D. El kernel decide con contexto de Kubernetes** | sched_ext + IA + guardas | Prioridades de CPU decididas con señales de Kubernetes, con modo seguro | Gthulhu ya está. Lo nuevo sería el vínculo con **cargas de IA** (inferencia en GPU) | Reproducir el efecto de ruido de CPU sobre GPU. Requiere GPU |
 
-### Lo que propongo
+### Decisión (2026-12-08): confirmados los pares A, B y C
+
+El dueño del proyecto confirmó la propuesta de abajo. El par D queda para después. Los detalles se cumplen en el plan; el pitch y el plan de la cuña se actualizan en un PR aparte.
+
+### Lo que se propuso
 
 1. **El par A es la identidad.** "Cuando un agente de IA actúa sobre tu clúster, que sea con manos seguras." No compite con
    Datadog, ni con HolmesGPT, ni con kagent: los **usa**. Encaja con "no pelear la guerra del RCA".
