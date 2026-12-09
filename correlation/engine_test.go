@@ -6,22 +6,26 @@ import (
 	"testing"
 	"time"
 
-	export "github.com/mercadoalex/titanops/shared/titanops-export"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
-// helper to create a test event with given module, node, pod, namespace, and timestamp offset.
-func makeEvent(module, node, pod, namespace, eventType string, offset time.Duration) export.Event {
-	return export.Event{
-		Module:    module,
-		Node:      node,
-		Pod:       pod,
-		Namespace: namespace,
-		EventType: eventType,
-		Timestamp: time.Now().UTC().Add(offset),
-		Severity:  "high",
-		Payload:   []byte("test payload"),
-		EventID:   "test-event-id",
+// mk builds a valid internal event for tests.
+func mk(module, node, pod, namespace, eventType string, at time.Time, severity string) events.Event {
+	return events.Event{
+		SchemaVersion: events.SchemaVersion,
+		ID:            events.NewUUIDv7(),
+		Time:          at.UTC(),
+		Type:          module + "." + eventType,
+		Severity:      events.Severity(severity),
+		Source:        events.Source{Module: module},
+		TrustLevel:    events.TrustInternal,
+		Subject:       events.Subject{Node: node, Pod: pod, Namespace: namespace},
 	}
+}
+
+// makeEvent creates a valid internal test event with a time offset from now.
+func makeEvent(module, node, pod, namespace, eventType string, offset time.Duration) events.Event {
+	return mk(module, node, pod, namespace, eventType, time.Now().Add(offset), "high")
 }
 
 func TestCorrelation_TwoModulesMatchingNode(t *testing.T) {
@@ -155,13 +159,13 @@ func TestCorrelation_EventsOutsideTimeWindow(t *testing.T) {
 
 func TestConfidenceScoring_TwoModules(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", Node: "node-1", Namespace: "default", Timestamp: now},
-		{Module: "tlapix", Node: "node-1", Namespace: "default", Timestamp: now.Add(5 * time.Second)},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "", "default", "test_event", now, "high"),
+		mk("tlapix", "node-1", "", "default", "test_event", now.Add(5*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node", "namespace"}
 
-	score := CalculateConfidence(events, matchedAttrs)
+	score := CalculateConfidence(evs, matchedAttrs)
 
 	// 2 modules × 20 = 40
 	// 2 attributes × 10 = 20
@@ -175,14 +179,14 @@ func TestConfidenceScoring_TwoModules(t *testing.T) {
 
 func TestConfidenceScoring_ThreeModules(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", Node: "node-1", Namespace: "default", Timestamp: now},
-		{Module: "tlapix", Node: "node-1", Namespace: "default", Timestamp: now.Add(5 * time.Second)},
-		{Module: "ebeecontrol", Node: "node-1", Namespace: "default", Timestamp: now.Add(8 * time.Second)},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "", "default", "test_event", now, "high"),
+		mk("tlapix", "node-1", "", "default", "test_event", now.Add(5*time.Second), "high"),
+		mk("ebeecontrol", "node-1", "", "default", "test_event", now.Add(8*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node", "namespace"}
 
-	score := CalculateConfidence(events, matchedAttrs)
+	score := CalculateConfidence(evs, matchedAttrs)
 
 	// 3 modules × 20 = 60
 	// 2 attributes × 10 = 20
@@ -196,15 +200,15 @@ func TestConfidenceScoring_ThreeModules(t *testing.T) {
 
 func TestConfidenceScoring_FourModulesCapAt100(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", Node: "node-1", Pod: "pod-a", Namespace: "default", Timestamp: now},
-		{Module: "tlapix", Node: "node-1", Pod: "pod-a", Namespace: "default", Timestamp: now.Add(2 * time.Second)},
-		{Module: "ebeecontrol", Node: "node-1", Pod: "pod-a", Namespace: "default", Timestamp: now.Add(4 * time.Second)},
-		{Module: "quack", Node: "node-1", Pod: "pod-a", Namespace: "default", Timestamp: now.Add(6 * time.Second)},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "pod-a", "default", "test_event", now, "high"),
+		mk("tlapix", "node-1", "pod-a", "default", "test_event", now.Add(2*time.Second), "high"),
+		mk("ebeecontrol", "node-1", "pod-a", "default", "test_event", now.Add(4*time.Second), "high"),
+		mk("quack", "node-1", "pod-a", "default", "test_event", now.Add(6*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node", "pod", "namespace"}
 
-	score := CalculateConfidence(events, matchedAttrs)
+	score := CalculateConfidence(evs, matchedAttrs)
 
 	// 4 modules × 20 = 80
 	// 3 attributes × 10 = 30
@@ -217,13 +221,13 @@ func TestConfidenceScoring_FourModulesCapAt100(t *testing.T) {
 
 func TestConfidenceScoring_ProximityBonus30s(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", Node: "node-1", Namespace: "default", Timestamp: now},
-		{Module: "tlapix", Node: "node-1", Namespace: "default", Timestamp: now.Add(20 * time.Second)},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "", "default", "test_event", now, "high"),
+		mk("tlapix", "node-1", "", "default", "test_event", now.Add(20*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node"}
 
-	score := CalculateConfidence(events, matchedAttrs)
+	score := CalculateConfidence(evs, matchedAttrs)
 
 	// 2 modules × 20 = 40
 	// 1 attribute × 10 = 10
@@ -237,13 +241,13 @@ func TestConfidenceScoring_ProximityBonus30s(t *testing.T) {
 
 func TestConfidenceScoring_NoProximityBonusBeyond30s(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", Node: "node-1", Namespace: "default", Timestamp: now},
-		{Module: "tlapix", Node: "node-1", Namespace: "default", Timestamp: now.Add(60 * time.Second)},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "", "default", "test_event", now, "high"),
+		mk("tlapix", "node-1", "", "default", "test_event", now.Add(60*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node"}
 
-	score := CalculateConfidence(events, matchedAttrs)
+	score := CalculateConfidence(evs, matchedAttrs)
 
 	// 2 modules × 20 = 40
 	// 1 attribute × 10 = 10
@@ -268,11 +272,11 @@ func TestAutoAction_ExecutesAboveThreshold(t *testing.T) {
 
 	// Ingest events from 3 modules to get high confidence.
 	now := time.Now().UTC()
-	ev1 := export.Event{Module: "earthworm", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "anomaly", Timestamp: now, Severity: "high", Payload: []byte("p")}
-	ev2 := export.Event{Module: "tlapix", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "cert_issue", Timestamp: now.Add(2 * time.Second), Severity: "high", Payload: []byte("p")}
-	ev3 := export.Event{Module: "ebeecontrol", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "honeytoken_access", Timestamp: now.Add(4 * time.Second), Severity: "critical", Payload: []byte("p")}
+	ev1 := mk("earthworm", "node-1", "pod-a", "default", "anomaly", now, "high")
+	ev2 := mk("tlapix", "node-1", "pod-a", "default", "cert_issue", now.Add(2*time.Second), "high")
+	ev3 := mk("ebeecontrol", "node-1", "pod-a", "default", "honeytoken_access", now.Add(4*time.Second), "critical")
 
-	for _, ev := range []export.Event{ev1, ev2, ev3} {
+	for _, ev := range []events.Event{ev1, ev2, ev3} {
 		if err := engine.Ingest(ctx, ev); err != nil {
 			t.Fatalf("Ingest: %v", err)
 		}
@@ -309,10 +313,10 @@ func TestAutoAction_DoesNotExecuteBelowThreshold(t *testing.T) {
 
 	// Ingest events from 2 modules (confidence will be less than 99).
 	now := time.Now().UTC()
-	ev1 := export.Event{Module: "earthworm", Node: "node-1", Namespace: "default", EventType: "anomaly", Timestamp: now, Severity: "high", Payload: []byte("p")}
-	ev2 := export.Event{Module: "tlapix", Node: "node-1", Namespace: "default", EventType: "cert_issue", Timestamp: now.Add(60 * time.Second), Severity: "high", Payload: []byte("p")}
+	ev1 := mk("earthworm", "node-1", "", "default", "anomaly", now, "high")
+	ev2 := mk("tlapix", "node-1", "", "default", "cert_issue", now.Add(60*time.Second), "high")
 
-	for _, ev := range []export.Event{ev1, ev2} {
+	for _, ev := range []events.Event{ev1, ev2} {
 		if err := engine.Ingest(ctx, ev); err != nil {
 			t.Fatalf("Ingest: %v", err)
 		}
@@ -349,11 +353,11 @@ func TestAutoAction_FailureRecorded(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	ev1 := export.Event{Module: "earthworm", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "anomaly", Timestamp: now, Severity: "critical", Payload: []byte("p")}
-	ev2 := export.Event{Module: "tlapix", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "cert_issue", Timestamp: now.Add(3 * time.Second), Severity: "critical", Payload: []byte("p")}
-	ev3 := export.Event{Module: "ebeecontrol", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "honeytoken", Timestamp: now.Add(5 * time.Second), Severity: "critical", Payload: []byte("p")}
+	ev1 := mk("earthworm", "node-1", "pod-a", "default", "anomaly", now, "critical")
+	ev2 := mk("tlapix", "node-1", "pod-a", "default", "cert_issue", now.Add(3*time.Second), "critical")
+	ev3 := mk("ebeecontrol", "node-1", "pod-a", "default", "honeytoken", now.Add(5*time.Second), "critical")
 
-	for _, ev := range []export.Event{ev1, ev2, ev3} {
+	for _, ev := range []events.Event{ev1, ev2, ev3} {
 		if err := engine.Ingest(ctx, ev); err != nil {
 			t.Fatalf("Ingest: %v", err)
 		}
@@ -419,13 +423,13 @@ func TestValidateConfig_InvalidThreshold(t *testing.T) {
 
 func TestNarrative_ContainsModulesAndAttributes(t *testing.T) {
 	now := time.Now().UTC()
-	events := []export.Event{
-		{Module: "earthworm", EventType: "anomaly_detected", Timestamp: now, Node: "node-1", Namespace: "prod"},
-		{Module: "tlapix", EventType: "cert_expiring", Timestamp: now.Add(5 * time.Second), Node: "node-1", Namespace: "prod"},
+	evs := []events.Event{
+		mk("earthworm", "node-1", "", "prod", "anomaly_detected", now, "high"),
+		mk("tlapix", "node-1", "", "prod", "cert_expiring", now.Add(5*time.Second), "high"),
 	}
 	matchedAttrs := []string{"node", "namespace"}
 
-	narrative := GenerateNarrative(events, matchedAttrs, 70)
+	narrative := GenerateNarrative(evs, matchedAttrs, 70)
 
 	// Verify narrative contains module names.
 	if !containsStr(narrative, "earthworm") {
@@ -463,11 +467,11 @@ func TestGetIncidents_FilterByMinConfidence(t *testing.T) {
 	now := time.Now().UTC()
 
 	// High confidence: 3 modules with 3 matching attributes + proximity.
-	ev1 := export.Event{Module: "earthworm", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "a", Timestamp: now, Severity: "high", Payload: []byte("p")}
-	ev2 := export.Event{Module: "tlapix", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "b", Timestamp: now.Add(2 * time.Second), Severity: "high", Payload: []byte("p")}
-	ev3 := export.Event{Module: "ebeecontrol", Node: "node-1", Pod: "pod-a", Namespace: "default", EventType: "c", Timestamp: now.Add(4 * time.Second), Severity: "high", Payload: []byte("p")}
+	ev1 := mk("earthworm", "node-1", "pod-a", "default", "a", now, "high")
+	ev2 := mk("tlapix", "node-1", "pod-a", "default", "b", now.Add(2*time.Second), "high")
+	ev3 := mk("ebeecontrol", "node-1", "pod-a", "default", "c", now.Add(4*time.Second), "high")
 
-	for _, ev := range []export.Event{ev1, ev2, ev3} {
+	for _, ev := range []events.Event{ev1, ev2, ev3} {
 		if err := engine.Ingest(ctx, ev); err != nil {
 			t.Fatalf("Ingest: %v", err)
 		}
@@ -502,7 +506,7 @@ func TestEngine_ContextCancellation(t *testing.T) {
 	cancel()
 
 	// All operations should respect context cancellation.
-	err = engine.Ingest(ctx, export.Event{})
+	err = engine.Ingest(ctx, events.Event{})
 	if err == nil {
 		t.Error("expected error from Ingest with cancelled context")
 	}
