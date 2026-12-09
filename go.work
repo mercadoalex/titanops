@@ -15,4 +15,5 @@ use (
 	./shared/titanops-export
 	./shared/titanops-k8s
 	./shared/titanops-platform
+	./tools/chartcheck
 )

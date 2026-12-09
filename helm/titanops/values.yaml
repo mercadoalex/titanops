@@ -14,6 +14,16 @@ ebeecontrol:
 quack:
   enabled: true
 
+# Kubernetes API access for the platform core. Default: none.
+# The platform does not call the Kubernetes API yet. Turn a module on only when it needs to read.
+# This chart never grants Secret access or any write verb. See docs/chart-rbac.md.
+rbac:
+  readOnly:
+    earthworm: false    # nodes, pods, leases: get, list, watch
+    ebeecontrol: false  # pods, services: get, list, watch; namespaces: get, list
+    quack: false        # nodes, pods, priorityclasses: get, list, watch
+    tlapix: false       # certificates, issuers, CSRs: get, list, watch
+
 # OllinAI Change Intelligence integration (disabled by default)
 ollinai:
   enabled: false

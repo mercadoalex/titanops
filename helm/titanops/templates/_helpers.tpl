@@ -83,6 +83,35 @@ Shared ServiceAccount name.
 {{- end }}
 
 {{/*
+ServiceAccount of the platform core (the gateway pod, which hosts the in-process modules).
+It is the only identity that may be given Kubernetes API access, and only read-only (see rbac.readOnly).
+*/}}
+{{- define "titanops.coreServiceAccountName" -}}
+{{- printf "%s-core-sa" (include "titanops.fullname" .) }}
+{{- end }}
+
+{{/*
+True when a module is enabled AND its read-only Kubernetes access is switched on.
+Usage: {{ include "titanops.readOnlyOn" (dict "module" "earthworm" "context" .) }}
+*/}}
+{{- define "titanops.readOnlyOn" -}}
+{{- $m := .module -}}
+{{- $ctx := .context -}}
+{{- if and (index $ctx.Values $m "enabled") (index $ctx.Values "rbac" "readOnly" $m) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+True when the core needs a Kubernetes API token at all.
+*/}}
+{{- define "titanops.coreNeedsApiToken" -}}
+{{- if or (include "titanops.readOnlyOn" (dict "module" "earthworm" "context" .)) (include "titanops.readOnlyOn" (dict "module" "ebeecontrol" "context" .)) (include "titanops.readOnlyOn" (dict "module" "quack" "context" .)) (include "titanops.readOnlyOn" (dict "module" "tlapix" "context" .)) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 Shared ConfigMap name.
 */}}
 {{- define "titanops.configMapName" -}}

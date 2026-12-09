@@ -1,4 +1,15 @@
 {{- if (include "titanops.anyComponentEnabled" .) }}
+# Least-privilege identities.
+#
+# * The shared ServiceAccount is for components that never call the Kubernetes API. It has no
+#   permissions and no token is mounted.
+# * The core ServiceAccount is for the platform core (gateway pod). It has no permissions unless a
+#   module's read-only access is switched on in values (rbac.readOnly.<module>), and then only the
+#   read verbs listed below.
+#
+# This chart never grants Secret access or any write verb (create, update, patch, delete). The
+# platform does not call the Kubernetes API yet. When actuators exist (docs/adr/0004), each action
+# class gets its own ServiceAccount and a namespaced Role, outside this file.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -7,85 +18,138 @@ metadata:
   namespace: {{ include "titanops.namespace" . }}
   labels:
     {{- include "titanops.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "titanops.coreServiceAccountName" . }}
+  namespace: {{ include "titanops.namespace" . }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+automountServiceAccountToken: {{ if (include "titanops.coreNeedsApiToken" .) }}true{{ else }}false{{ end }}
+{{- if (include "titanops.readOnlyOn" (dict "module" "earthworm" "context" .)) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "titanops.fullname" . }}
+  name: {{ include "titanops.fullname" . }}-earthworm-read
   labels:
     {{- include "titanops.labels" . | nindent 4 }}
 rules:
-  # Base permissions for platform services (events, configmaps)
   - apiGroups: [""]
-    resources: ["events"]
-    verbs: ["get", "list", "watch", "create"]
-  - apiGroups: [""]
-    resources: ["configmaps"]
+    resources: ["nodes", "pods"]
     verbs: ["get", "list", "watch"]
-  {{- if .Values.tlapix.enabled }}
-  # Tlapix permissions: certificate and secret monitoring
-  - apiGroups: [""]
-    resources: ["secrets"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["certificates.k8s.io"]
-    resources: ["certificatesigningrequests"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["cert-manager.io"]
-    resources: ["certificates", "issuers", "clusterissuers"]
-    verbs: ["get", "list", "watch"]
-  {{- end }}
-  {{- if .Values.earthworm.enabled }}
-  # Earthworm permissions: node health monitoring and pod remediation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "titanops.fullname" . }}-earthworm-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "titanops.fullname" . }}-earthworm-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "titanops.coreServiceAccountName" . }}
+    namespace: {{ include "titanops.namespace" . }}
+{{- end }}
+{{- if (include "titanops.readOnlyOn" (dict "module" "ebeecontrol" "context" .)) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "titanops.fullname" . }}-ebeecontrol-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+rules:
   - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list", "watch", "patch"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "watch", "delete"]
-  - apiGroups: [""]
-    resources: ["pods/log"]
-    verbs: ["get"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "daemonsets", "replicasets", "statefulsets"]
+    resources: ["pods", "services"]
     verbs: ["get", "list", "watch"]
-  {{- end }}
-  {{- if .Values.ebeecontrol.enabled }}
-  # eBeeControl permissions: network policy and honeytoken management
   - apiGroups: [""]
-    resources: ["services", "endpoints"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: ["networking.k8s.io"]
-    resources: ["networkpolicies"]
-    verbs: ["get", "list", "watch", "create", "update", "delete"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "watch"]
-  {{- end }}
-  {{- if .Values.quack.enabled }}
-  # Quack permissions: scheduling and workload management
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "titanops.fullname" . }}-ebeecontrol-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "titanops.fullname" . }}-ebeecontrol-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "titanops.coreServiceAccountName" . }}
+    namespace: {{ include "titanops.namespace" . }}
+{{- end }}
+{{- if (include "titanops.readOnlyOn" (dict "module" "quack" "context" .)) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "titanops.fullname" . }}-quack-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+rules:
   - apiGroups: [""]
     resources: ["nodes", "pods"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["scheduling.k8s.io"]
     resources: ["priorityclasses"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["apps"]
-    resources: ["deployments", "statefulsets"]
-    verbs: ["get", "list", "watch", "update"]
-  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "titanops.fullname" . }}
+  name: {{ include "titanops.fullname" . }}-quack-read
   labels:
     {{- include "titanops.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "titanops.fullname" . }}
+  name: {{ include "titanops.fullname" . }}-quack-read
 subjects:
   - kind: ServiceAccount
-    name: {{ include "titanops.serviceAccountName" . }}
+    name: {{ include "titanops.coreServiceAccountName" . }}
     namespace: {{ include "titanops.namespace" . }}
+{{- end }}
+{{- if (include "titanops.readOnlyOn" (dict "module" "tlapix" "context" .)) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "titanops.fullname" . }}-tlapix-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["certificates.k8s.io"]
+    resources: ["certificatesigningrequests"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates", "issuers", "clusterissuers"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "titanops.fullname" . }}-tlapix-read
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "titanops.fullname" . }}-tlapix-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "titanops.coreServiceAccountName" . }}
+    namespace: {{ include "titanops.namespace" . }}
+{{- end }}
 {{- end }}
