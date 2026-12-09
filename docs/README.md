@@ -9,6 +9,7 @@ Start here. Each document has one job.
 | [architecture.md](architecture.md) | How the system fits together: diagrams, trust boundaries, identity, stack, component inventory |
 | [threat-model.md](threat-model.md) | Initial STRIDE threat model for six trust boundaries, with controls, residual risks and review triggers |
 | [f2-contract-plan.md](f2-contract-plan.md) | F2 plan: event contract and API standard, split into pull requests, with what runs offline and what is not done |
+| [api-standard.md](api-standard.md) | Proposed standard for the gateway HTTP API (`/v1`): errors, pagination, idempotency, scopes, compatibility with `/api/*`. The OpenAPI file is [api/openapi/titanops-v1.yaml](../api/openapi/titanops-v1.yaml) |
 | [STATUS.md](STATUS.md) | What works **today** versus what is planned |
 | [decisions.md](decisions.md) | Every decision, its status, and where the reasoning is |
 

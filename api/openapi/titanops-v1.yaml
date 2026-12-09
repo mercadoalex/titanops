@@ -1,0 +1,1167 @@
+openapi: 3.1.0
+info:
+  title: TitanOps Gateway API
+  version: 0.1.0-draft
+  summary: Proposed /v1 shape of the TitanOps gateway API.
+  description: |
+    **Status: proposal (F2.4a). The gateway does not serve any `/v1` route yet.** Today it serves `/api/*`
+    (see `docs/api-standard.md`, section 13, for the mapping). This file describes the routes in the `/v1`
+    shape so that F2.4b (gateway) and F2.4c (TypeScript client) have one source.
+
+    Status labels used in `x-status` on each operation:
+
+    * `built-legacy`: an equivalent route exists today under `/api/*` (🟡 built, in-memory stores, not run on a cluster). The `/v1` path itself is not implemented.
+    * `planned`: no equivalent exists today (⚪ planned). Do not generate a client that presents these as working.
+
+    Rules (error model, pagination, idempotency, scopes) are in `docs/api-standard.md`. Where this file
+    and the document disagree, fix the file and the document in the same change.
+
+    Event content, incident narratives and every other free-text field can carry attacker-influenced text.
+    Clients must escape it when rendering and must never treat it as an instruction.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: https://titanops.example.com
+    description: Placeholder. The gateway is deployed per cluster.
+tags:
+  - name: Health
+    description: Platform and module health. 🟡 data is seeded or kernel-derived today.
+  - name: Incidents
+    description: Correlated incidents. 🟡 equivalent route exists, in-memory.
+  - name: Actions
+    description: Autonomous actions and their explanation. 🟡 reads exist.
+  - name: Overrides
+    description: |
+      Operator overrides on actions and modules. 🟡 equivalent exists. Approve and reject only change in-memory state today.
+      No actuator runs, so they do not protect anything yet.
+  - name: Audit
+    description: Audit trail. 🟡 in memory, lost on restart, no tamper evidence.
+  - name: Integrations
+    description: Third-party integrations (OllinAI). 🟡 equivalent exists, contract being repaired in F2.5.
+  - name: Operations
+    description: Unauthenticated probes, outside the versioned API. ⚪ planned.
+  - name: Planned-Events
+    description: "⚪ Planned. No event store exists yet (F3.2, F3.6)."
+  - name: Planned-Actions
+    description: "⚪ Planned (F4). Propose and undo. AI agents may only propose."
+security:
+  - bearerAuth: []
+paths:
+  /livez:
+    get:
+      tags: [Operations]
+      operationId: getLivez
+      summary: Liveness probe
+      description: No authentication, no data. Not versioned. Replaces `/healthz` after one release.
+      security: []
+      x-status: planned
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: getReadyz
+      summary: Readiness probe
+      description: No authentication. The body never lists internals.
+      security: []
+      x-status: planned
+      responses:
+        "200":
+          description: Ready to serve.
+          content:
+            text/plain:
+              schema: { type: string, const: ok }
+        "503":
+          description: Not ready.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /v1/info:
+    get:
+      tags: [Health]
+      operationId: getInfo
+      summary: Platform information
+      description: Legacy equivalent `GET /api/info`.
+      x-status: built-legacy
+      x-required-scopes: ["health:read"]
+      responses:
+        "200":
+          description: Platform information.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformInfo" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/modules/health:
+    get:
+      tags: [Health]
+      operationId: listModuleHealth
+      summary: Health of every module
+      description: |
+        Legacy equivalents `GET /api/modules/health` (an object keyed by module id, from the kernel) and
+        `GET /api/health` (a seeded list with different state words). `/v1` has one route.
+      x-status: built-legacy
+      x-required-scopes: ["health:read"]
+      responses:
+        "200":
+          description: Module health.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModuleHealthList" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/incidents:
+    get:
+      tags: [Incidents]
+      operationId: listIncidents
+      summary: List correlated incidents
+      description: Legacy equivalent `GET /api/correlations?window=60m`. `window` becomes `detected_after`.
+      x-status: built-legacy
+      x-required-scopes: ["incidents:read"]
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: sort
+          in: query
+          description: Sortable fields are `detected_at` and `confidence`. Prefix `-` for descending. Ties break by id.
+          schema:
+            type: string
+            enum: [detected_at, -detected_at, confidence, -confidence]
+            default: -detected_at
+        - name: detected_after
+          in: query
+          description: Only incidents detected strictly after this time (RFC 3339).
+          schema: { type: string, format: date-time }
+        - name: module
+          in: query
+          description: Incidents that involve the module. May repeat, at most 10 values.
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/ModuleId" }
+            maxItems: 10
+          style: form
+          explode: true
+        - name: min_confidence
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 100 }
+      responses:
+        "200":
+          description: A page of incidents.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/incidents/{incident_id}:
+    get:
+      tags: [Incidents]
+      operationId: getIncident
+      summary: Get one incident
+      description: No legacy equivalent. ⚪ route is new, the type exists today.
+      x-status: planned
+      x-required-scopes: ["incidents:read"]
+      parameters:
+        - $ref: "#/components/parameters/IncidentId"
+      responses:
+        "200":
+          description: The incident.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions:
+    get:
+      tags: [Actions]
+      operationId: listActions
+      summary: List autonomous actions
+      description: Legacy equivalent `GET /api/actions?limit&since`.
+      x-status: built-legacy
+      x-required-scopes: ["actions:read"]
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: sort
+          in: query
+          description: Sortable field is `time`. Prefix `-` for descending.
+          schema: { type: string, enum: [time, -time], default: -time }
+        - name: time_after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: module
+          in: query
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/ModuleId" }
+            maxItems: 10
+        - name: outcome
+          in: query
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/ActionOutcome" }
+            maxItems: 10
+      responses:
+        "200":
+          description: A page of actions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+    post:
+      tags: [Planned-Actions]
+      operationId: proposeAction
+      summary: Propose an action
+      description: |
+        ⚪ Planned (F4). Creates an action in state `proposed`. Nothing runs until a human approves it and an actuator
+        executes it. The server computes the impact preview and runs the guard checks. AI agent identities hold
+        only `actions:propose`.
+      x-status: planned
+      x-required-scopes: ["actions:propose"]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ActionProposal" }
+      responses:
+        "201":
+          description: The proposed action.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Action" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions/{action_id}:
+    get:
+      tags: [Actions]
+      operationId: getAction
+      summary: Get one action
+      description: No legacy route. The store has a lookup used by explain and override. ⚪ route is new.
+      x-status: planned
+      x-required-scopes: ["actions:read"]
+      parameters:
+        - $ref: "#/components/parameters/ActionId"
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+      responses:
+        "200":
+          description: The action.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Action" }
+        "304": { description: Not modified. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions/{action_id}/explanation:
+    get:
+      tags: [Actions]
+      operationId: getActionExplanation
+      summary: Explain an action
+      description: Legacy equivalent `GET /api/explain/{actionID}`.
+      x-status: built-legacy
+      x-required-scopes: ["actions:read"]
+      parameters:
+        - $ref: "#/components/parameters/ActionId"
+      responses:
+        "200":
+          description: Explainability details.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ActionExplanation" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions/{action_id}/approve:
+    post:
+      tags: [Overrides]
+      operationId: approveAction
+      summary: Approve an action
+      description: |
+        Legacy equivalent `POST /api/overrides` with `operation: approve`. The approver is the authenticated
+        identity. A body `operator_id` no longer exists. 🟡 today this only changes in-memory state. After F4 it
+        moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
+        `If-Match` is required so that nobody approves something other than what they read.
+      x-status: built-legacy
+      x-required-scopes: ["actions:approve"]
+      parameters:
+        - $ref: "#/components/parameters/ActionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRequest" }
+      responses:
+        "200":
+          description: The updated action.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Action" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions/{action_id}/reject:
+    post:
+      tags: [Overrides]
+      operationId: rejectAction
+      summary: Reject an action
+      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve."
+      x-status: built-legacy
+      x-required-scopes: ["actions:reject"]
+      parameters:
+        - $ref: "#/components/parameters/ActionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRequest" }
+      responses:
+        "200":
+          description: The updated action.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Action" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/actions/{action_id}/undo:
+    post:
+      tags: [Planned-Actions]
+      operationId: undoAction
+      summary: Undo an executed action
+      description: "⚪ Planned (F4.4). Valid from `succeeded` when an inverse exists. Runs through the actuator and is audited."
+      x-status: planned
+      x-required-scopes: ["actions:undo"]
+      parameters:
+        - $ref: "#/components/parameters/ActionId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRequest" }
+      responses:
+        "200":
+          description: The action, in state `reverted`.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Action" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/Unprocessable" }
+        "428": { $ref: "#/components/responses/PreconditionRequired" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/modules/{module_id}/pause:
+    post:
+      tags: [Overrides]
+      operationId: pauseModule
+      summary: Pause autonomous actions of a module
+      description: "Legacy equivalent `POST /api/overrides` with `operation: pause`. Pausing a paused module is a no-op `200`."
+      x-status: built-legacy
+      x-required-scopes: ["modules:pause"]
+      parameters:
+        - $ref: "#/components/parameters/ModuleIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRequest" }
+      responses:
+        "200":
+          description: The module state.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModuleControlState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/modules/{module_id}/resume:
+    post:
+      tags: [Overrides]
+      operationId: resumeModule
+      summary: Resume autonomous actions of a module
+      description: "Legacy equivalent `POST /api/overrides` with `operation: resume`."
+      x-status: built-legacy
+      x-required-scopes: ["modules:resume"]
+      parameters:
+        - $ref: "#/components/parameters/ModuleIdPath"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionRequest" }
+      responses:
+        "200":
+          description: The module state.
+          headers:
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModuleControlState" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/audit-entries:
+    get:
+      tags: [Audit]
+      operationId: listAuditEntries
+      summary: List audit entries
+      description: |
+        Legacy equivalent `GET /api/audit?since&module&action_type`. Today entries have no `id`, `request_id`
+        or `identity_kind`. Those fields are the target (⚪, F3.6 and F3.7).
+      x-status: built-legacy
+      x-required-scopes: ["audit:read"]
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: sort
+          in: query
+          schema: { type: string, enum: [time, -time], default: -time }
+        - name: time_after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: module
+          in: query
+          schema: { $ref: "#/components/schemas/ModuleId" }
+        - name: action_type
+          in: query
+          schema: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: A page of audit entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditEntryPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/integrations/ollinai:
+    get:
+      tags: [Integrations]
+      operationId: getOllinAI
+      summary: OllinAI deployment risk and DORA metrics
+      description: Legacy equivalent `GET /api/ollinai`. The OllinAI contract is repaired in F2.5, so this shape may change.
+      x-status: built-legacy
+      x-required-scopes: ["integrations:read"]
+      responses:
+        "200":
+          description: Recent deployments and DORA metrics.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OllinAISummary" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events:
+    get:
+      tags: [Planned-Events]
+      operationId: listEvents
+      summary: List observed events
+      description: |
+        ⚪ Planned. Read only. There is no event store yet. Events enter through the agent channel (F3.8), never
+        through this API. Every string in an event is untrusted. An event is never a command.
+        `Accept: application/cloudevents+json` returns CloudEvents 1.0 structured mode (`type` `io.titanops.event.v1`).
+      x-status: planned
+      x-required-scopes: ["events:read"]
+      parameters:
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Cursor"
+        - name: sort
+          in: query
+          schema: { type: string, enum: [time, -time], default: -time }
+        - name: time_after
+          in: query
+          schema: { type: string, format: date-time }
+        - name: time_before
+          in: query
+          schema: { type: string, format: date-time }
+        - name: min_severity
+          in: query
+          schema: { $ref: "#/components/schemas/Severity" }
+        - name: module
+          in: query
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/ModuleId" }
+            maxItems: 10
+        - name: namespace
+          in: query
+          schema: { type: string, maxLength: 63 }
+      responses:
+        "200":
+          description: A page of events.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EventPage" }
+            application/cloudevents+json:
+              schema: { $ref: "#/components/schemas/CloudEventPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /v1/events/{event_id}:
+    get:
+      tags: [Planned-Events]
+      operationId: getEvent
+      summary: Get one event
+      description: "⚪ Planned. Same trust rules as the list."
+      x-status: planned
+      x-required-scopes: ["events:read"]
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/Uuid" }
+      responses:
+        "200":
+          description: The event.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+            application/cloudevents+json:
+              schema: { $ref: "#/components/schemas/CloudEvent" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        🟡 Built. A long random token in `Authorization: Bearer`. The gateway stores only its SHA-256. A token in a
+        query string is never accepted. Static tokens map to scopes by role: `viewer` holds every `*:read`,
+        `operator` holds those plus `modules:pause`, `modules:resume`, `actions:approve`, `actions:reject`.
+        The scopes of each operation are in `x-required-scopes`.
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: https://idp.example.com/.well-known/openid-configuration
+      description: "⚪ Planned. The provider is not chosen. Placeholder URL. Same header, same scopes."
+      x-status: planned
+  headers:
+    ETag:
+      description: Strong entity tag of the resource. Send it back in `If-Match` or `If-None-Match`.
+      schema: { type: string }
+    IdempotentReplayed:
+      description: "`true` when the response is a stored replay of an earlier request with the same `Idempotency-Key`."
+      schema: { type: string, const: "true" }
+    RetryAfter:
+      description: Seconds to wait before retrying.
+      schema: { type: integer, minimum: 0 }
+    RateLimitLimit:
+      description: "⚪ Planned header name (draft). Requests allowed in the window."
+      schema: { type: integer }
+      x-status: planned
+    RateLimitRemaining:
+      description: "⚪ Planned header name (draft). Requests left in the window."
+      schema: { type: integer }
+      x-status: planned
+    RateLimitReset:
+      description: "⚪ Planned header name (draft). Seconds until the window resets."
+      schema: { type: integer }
+      x-status: planned
+  parameters:
+    PageSize:
+      name: page_size
+      in: query
+      description: Items per page. Out of range is `400`, not clamped.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque, signed, bound to the filters of the request that produced it. Not valid after about 24 hours.
+      schema: { type: string, maxLength: 512 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: A UUID or 16 to 64 characters from `[A-Za-z0-9_-]`. Stored per identity and route for 24 hours.
+      schema: { type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]{16,64}$" }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: The `ETag` of the action the human reviewed. A mismatch is `412`, a missing header `428`.
+      schema: { type: string, maxLength: 128 }
+    IncidentId:
+      name: incident_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/IncidentId" }
+    ActionId:
+      name: action_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ActionId" }
+    ModuleIdPath:
+      name: module_id
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ModuleId" }
+  responses:
+    BadRequest:
+      description: Malformed or invalid input. Codes include `validation_failed`, `invalid_id`, `invalid_cursor`, `malformed_body`, `unknown_field`.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthenticated:
+      description: No valid token. Same answer for missing, unknown and malformed tokens.
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, examples: ['Bearer realm="titanops"'] }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: Valid token without the required scope (`insufficient_scope`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    NotFound:
+      description: Unknown resource (`not_found`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Conflict:
+      description: State conflict or idempotency key reuse (`state_conflict`, `idempotency_key_reuse`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    PreconditionFailed:
+      description: "`If-Match` did not match the current resource (`precondition_failed`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    PreconditionRequired:
+      description: "`If-Match` is required (`precondition_required`)."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TooLarge:
+      description: Body over the limit, 16 KiB by default (`body_too_large`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unprocessable:
+      description: Well-formed but not acceptable, for example an expired action (`semantic_error`, `action_expired`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RateLimited:
+      description: Over a rate limit (`rate_limited`). 🟡 the gateway already answers 429 with `Retry-After`, as plain text today.
+      headers:
+        Retry-After: { $ref: "#/components/headers/RetryAfter" }
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details. Clients match on `code`, never on `title` or `detail`. No secrets or internals.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          description: A stable URN, `urn:titanops:problem:<code with dashes>`.
+          examples: ["urn:titanops:problem:validation-failed"]
+        title: { type: string, maxLength: 200 }
+        status: { type: integer, minimum: 400, maximum: 599 }
+        code:
+          type: string
+          x-open-enum: true
+          description: Stable machine-readable code. New codes are additive.
+          enum:
+            - unauthenticated
+            - forbidden
+            - insufficient_scope
+            - validation_failed
+            - invalid_id
+            - invalid_cursor
+            - malformed_body
+            - unknown_field
+            - identity_mismatch
+            - not_found
+            - method_not_allowed
+            - state_conflict
+            - idempotency_key_reuse
+            - precondition_failed
+            - precondition_required
+            - body_too_large
+            - unsupported_media_type
+            - semantic_error
+            - action_expired
+            - rate_limited
+            - internal_error
+            - not_ready
+            - auth_not_configured
+        detail: { type: string, maxLength: 1000 }
+        instance:
+          type: string
+          description: Request path without the query string.
+        request_id: { $ref: "#/components/schemas/Uuid" }
+        required_scope:
+          type: string
+          description: Present on `insufficient_scope`.
+        errors:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string, maxLength: 128 }
+              code: { type: string, maxLength: 64 }
+              detail: { type: string, maxLength: 300 }
+      additionalProperties: false
+    Uuid:
+      type: string
+      format: uuid
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    ModuleId:
+      type: string
+      description: A name from the module registry, for example `earthworm`.
+      pattern: "^[a-z][a-z0-9-]{0,62}$"
+    IncidentId:
+      type: string
+      description: |
+        Target: UUID v7. Today the correlation engine emits `inc-<UnixNano>`. F2.2 replaces it. Until it lands,
+        both shapes are accepted by this schema.
+      pattern: "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|inc-[0-9]{1,20})$"
+    ActionId:
+      type: string
+      description: |
+        Target: UUID v7. Today the id is whatever the action store was given, so only a conservative character set is
+        enforced.
+      pattern: "^[A-Za-z0-9._-]{1,64}$"
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC, `Z` suffix.
+    Confidence:
+      type: integer
+      minimum: 0
+      maximum: 100
+      description: Plan target 0 to 100. Actions carry a float 0 to 1 today (see `ActionConfidence`).
+    ActionConfidence:
+      type: number
+      minimum: 0
+      maximum: 1
+      description: Today's `AutonomousAction.confidence`. Unit to be aligned with `Confidence` in F2.2 (open question).
+    Severity:
+      type: string
+      x-open-enum: false
+      enum: [informational, low, medium, high, critical]
+    TrustLevel:
+      type: string
+      description: What the core knows about the sender. It never says the content is true.
+      enum: [unauthenticated, channel_authenticated, internal]
+    PlatformInfo:
+      type: object
+      required: [platform, version, cluster, components]
+      properties:
+        platform: { type: string, examples: [titanops] }
+        version: { type: string }
+        cluster: { type: string }
+        components:
+          type: object
+          additionalProperties: { type: boolean }
+    HealthState:
+      type: string
+      x-open-enum: true
+      enum: [healthy, degraded, unhealthy]
+    ModuleHealth:
+      type: object
+      required: [module, state, last_check]
+      properties:
+        module: { $ref: "#/components/schemas/ModuleId" }
+        state: { $ref: "#/components/schemas/HealthState" }
+        message: { type: string, maxLength: 512 }
+        components:
+          type: object
+          additionalProperties:
+            type: object
+            required: [state]
+            properties:
+              state: { $ref: "#/components/schemas/HealthState" }
+              message: { type: string, maxLength: 512 }
+        last_check: { $ref: "#/components/schemas/Timestamp" }
+    ModuleHealthList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ModuleHealth" }
+    Incident:
+      type: object
+      description: Output of the correlation engine. `narrative` is generated text and may include attacker-influenced strings. Render as plain text.
+      required: [id, modules, confidence, narrative, matched_attributes, detected_at, action_taken]
+      properties:
+        id: { $ref: "#/components/schemas/IncidentId" }
+        modules:
+          type: array
+          items: { $ref: "#/components/schemas/ModuleId" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
+        narrative: { type: string, maxLength: 4096 }
+        matched_attributes:
+          type: array
+          items: { type: string, maxLength: 128 }
+        detected_at: { $ref: "#/components/schemas/Timestamp" }
+        action_taken: { type: boolean }
+        action_outcome: { $ref: "#/components/schemas/ActionOutcome" }
+        event_ids:
+          type: array
+          description: "⚪ Planned (F3.2). Events that formed the incident."
+          items: { $ref: "#/components/schemas/Uuid" }
+    IncidentPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Incident" }
+        next_cursor: { type: string }
+    ActionOutcome:
+      type: string
+      x-open-enum: true
+      description: |
+        Today: `success`, `failed`, `rejected`, `paused`. After F4 the state machine adds `proposed`, `approved`,
+        `expired`, `executing`, `skipped`, `reverted`.
+      enum: [success, failed, rejected, paused, proposed, approved, expired, executing, skipped, reverted]
+    ReasoningChain:
+      type: object
+      required: [observation, analysis, action]
+      properties:
+        observation: { type: string, maxLength: 4096 }
+        analysis: { type: string, maxLength: 4096 }
+        action: { type: string, maxLength: 4096 }
+        alternatives:
+          type: array
+          items: { type: string, maxLength: 1024 }
+    Action:
+      type: object
+      description: Reasoning text may include attacker-influenced strings. Render as plain text.
+      required: [id, module, action_type, confidence, reasoning, outcome, time]
+      properties:
+        id: { $ref: "#/components/schemas/ActionId" }
+        module: { $ref: "#/components/schemas/ModuleId" }
+        action_type: { type: string, maxLength: 64 }
+        confidence: { $ref: "#/components/schemas/ActionConfidence" }
+        reasoning: { $ref: "#/components/schemas/ReasoningChain" }
+        outcome: { $ref: "#/components/schemas/ActionOutcome" }
+        time:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: Today the field is named `timestamp`.
+        override_by:
+          type: string
+          description: Identity that approved or rejected the action.
+        proposed_by:
+          type: string
+          description: "⚪ Planned (F4). Identity that proposed it. Shown to approvers, especially for AI agent identities."
+        impact_preview:
+          type: object
+          description: "⚪ Planned (F4.3). Computed by the server, never supplied by the proposer."
+          additionalProperties: true
+        expires_at:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: "⚪ Planned (F4.2). A `proposed` action not approved by then becomes `expired` and never runs."
+    ActionPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Action" }
+        next_cursor: { type: string }
+    ActionExplanation:
+      type: object
+      required: [action_id, module, confidence, reasoning, outcome, timestamp]
+      properties:
+        action_id: { $ref: "#/components/schemas/ActionId" }
+        module: { $ref: "#/components/schemas/ModuleId" }
+        confidence: { $ref: "#/components/schemas/ActionConfidence" }
+        reasoning: { $ref: "#/components/schemas/ReasoningChain" }
+        outcome: { $ref: "#/components/schemas/ActionOutcome" }
+        timestamp: { $ref: "#/components/schemas/Timestamp" }
+    ActionProposal:
+      type: object
+      description: "⚪ Planned (F4). Unknown fields are rejected. The server computes the impact preview."
+      required: [action_type, module, target, reasoning]
+      additionalProperties: false
+      properties:
+        action_type: { type: string, maxLength: 64 }
+        module: { $ref: "#/components/schemas/ModuleId" }
+        target:
+          type: object
+          additionalProperties: false
+          properties:
+            namespace: { type: string, maxLength: 63 }
+            node: { type: string, maxLength: 253 }
+            pod: { type: string, maxLength: 253 }
+            resource_kind: { type: string, maxLength: 63 }
+            resource_name: { type: string, maxLength: 253 }
+        reasoning: { $ref: "#/components/schemas/ReasoningChain" }
+        evidence_event_ids:
+          type: array
+          maxItems: 16
+          items: { $ref: "#/components/schemas/Uuid" }
+    DecisionRequest:
+      type: object
+      description: Optional body. Unknown fields are rejected. There is no `operator_id`. The identity is the token.
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 1024 }
+    ModuleControlState:
+      type: object
+      required: [module, paused]
+      properties:
+        module: { $ref: "#/components/schemas/ModuleId" }
+        paused: { type: boolean }
+        paused_by:
+          type: string
+          description: Identity that paused the module.
+    AuditEntry:
+      type: object
+      required: [time, module, action_type, outcome]
+      properties:
+        id:
+          allOf: [{ $ref: "#/components/schemas/Uuid" }]
+          description: "⚪ Planned. Not present today."
+        time:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: Today the field is named `timestamp`.
+        module: { $ref: "#/components/schemas/ModuleId" }
+        action_type: { type: string, maxLength: 64 }
+        trigger_event: { type: string, maxLength: 256 }
+        confidence: { type: number }
+        reasoning: { type: string, maxLength: 4096 }
+        outcome: { $ref: "#/components/schemas/ActionOutcome" }
+        identity:
+          type: string
+          description: Authenticated identity. Today the field is `operator_id`.
+        identity_kind:
+          type: string
+          x-open-enum: true
+          enum: [human, service, agent]
+          description: "⚪ Planned."
+        scope_used:
+          type: string
+          description: "⚪ Planned."
+        request_id:
+          allOf: [{ $ref: "#/components/schemas/Uuid" }]
+          description: "⚪ Planned."
+        trigger_event_id:
+          allOf: [{ $ref: "#/components/schemas/Uuid" }]
+          description: "⚪ Planned."
+        prev_hash:
+          type: string
+          description: "⚪ Planned (F3.7). Hash chain link."
+        hash:
+          type: string
+          description: "⚪ Planned (F3.7)."
+    AuditEntryPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        next_cursor: { type: string }
+    DeploymentRiskEntry:
+      type: object
+      required: [service, commit_sha, deployer, risk_score, risk_factors, time]
+      properties:
+        service: { type: string }
+        commit_sha: { type: string }
+        deployer: { type: string }
+        risk_score: { type: integer }
+        risk_factors:
+          type: array
+          items: { type: string }
+        time:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: Today a free string named `timestamp`.
+    DORAMetrics:
+      type: object
+      required: [deployment_frequency, lead_time_for_changes, change_failure_rate, mean_time_to_recovery, updated_at]
+      properties:
+        deployment_frequency: { type: number }
+        lead_time_for_changes: { type: number }
+        change_failure_rate: { type: number }
+        mean_time_to_recovery: { type: number }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    OllinAISummary:
+      type: object
+      required: [recent_deployments]
+      properties:
+        recent_deployments:
+          type: array
+          items: { $ref: "#/components/schemas/DeploymentRiskEntry" }
+        dora_metrics:
+          oneOf:
+            - $ref: "#/components/schemas/DORAMetrics"
+            - type: "null"
+    Event:
+      type: object
+      description: |
+        Proposed JSON form of `shared/titanops-events` `Event` (the Go struct has no JSON tags, so this shape is a
+        proposal that mirrors the CloudEvents `data` field names). Every string is untrusted. `trust_level` says how the
+        sender was identified, not whether the content is true. An event is never a command.
+      required: [schema_version, id, time, type, severity, source, trust_level]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        id:
+          allOf: [{ $ref: "#/components/schemas/Uuid" }]
+          description: UUID v4 or v7 until all emitters migrate.
+        time: { $ref: "#/components/schemas/Timestamp" }
+        type:
+          type: string
+          description: 2 to 6 dotted lower-case words.
+          maxLength: 128
+        severity: { $ref: "#/components/schemas/Severity" }
+        source:
+          type: object
+          required: [module]
+          properties:
+            module: { $ref: "#/components/schemas/ModuleId" }
+            instance: { type: string, maxLength: 253 }
+        trust_level: { $ref: "#/components/schemas/TrustLevel" }
+        subject:
+          type: object
+          properties:
+            namespace: { type: string, maxLength: 63 }
+            node: { type: string, maxLength: 253 }
+            pod: { type: string, maxLength: 253 }
+            resource_kind: { type: string, maxLength: 63 }
+            resource_name: { type: string, maxLength: 253 }
+        evidence:
+          type: array
+          maxItems: 16
+          items:
+            type: object
+            required: [kind]
+            properties:
+              kind: { type: string, maxLength: 64 }
+              summary: { type: string, maxLength: 1024 }
+              attributes:
+                type: object
+                maxProperties: 16
+                additionalProperties: { type: string, maxLength: 512 }
+        labels:
+          type: object
+          maxProperties: 32
+          additionalProperties: { type: string, maxLength: 63 }
+    EventPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Event" }
+        next_cursor: { type: string }
+    CloudEvent:
+      type: object
+      description: CloudEvents 1.0 structured mode, as produced by `events.MarshalCloudEvent`. `type` is `io.titanops.event.v1`.
+      required: [specversion, id, source, type, time, datacontenttype, data, severity, trustlevel]
+      properties:
+        specversion: { type: string, const: "1.0" }
+        severity: { $ref: "#/components/schemas/Severity" }
+        trustlevel: { $ref: "#/components/schemas/TrustLevel" }
+        namespace: { type: string }
+        id: { type: string }
+        source: { type: string }
+        type: { type: string, const: io.titanops.event.v1 }
+        time: { $ref: "#/components/schemas/Timestamp" }
+        datacontenttype: { type: string, const: application/json }
+        subject: { type: string }
+        data:
+          type: object
+          description: Event body (`schema_version`, `event_type`, `severity`, `source`, `trust_level`, `subject`, `evidence`, `labels`). Untrusted.
+          additionalProperties: true
+    CloudEventPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CloudEvent" }
+        next_cursor: { type: string }
