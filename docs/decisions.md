@@ -6,7 +6,7 @@ holds the reasoning. The ADRs hold the options and trade-offs. This page is the 
 **Status words.** *Decided*: the project owner chose it. *Agreed in principle*: the direction is chosen, the details are
 still to be reviewed. *Proposed*: written up, not yet chosen. *Open*: a question without an answer yet.
 
-Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the decision was made, in the conversation or the PR.
+Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the decision was made, in the conversation or the PR.
 
 ---
 
@@ -22,7 +22,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the dec
 | P6 | Position as the safe-action layer. Autonomy ladder L0 to L4 | Proposed | Investigation is crowded. Governing the action is less so (unverified for some open-source agents) | [strategy §4](strategy-positioning.md) |
 | P7 | Pair A (safe hands for AI agents) as identity, pair B (decoys for the agent era) as the first demo, pair C (data changes) as a two-week exploration. Pair D later | Decided (2026-12-08) | Plays a small table well. Complements agent frameworks | [strategy §14](strategy-positioning.md) |
 | P8 | One main wedge plus one time-boxed exploration. Main: deception and safe response (eBeeControl), which is pair B. Exploration: data changes (Lactifluus), which is pair C. Later: AI workloads | Decided (2026-12-08) | A small team cannot split evenly | [strategy §10](strategy-positioning.md) |
-| P9 | eBeeControl builds on Koney and Tetragon and integrates with Koney only through its Kubernetes resources | Proposed | Saves M2. AGPL rules out copying or importing. The wedge plan is not edited yet | [strategy §13](strategy-positioning.md) |
+| P9 | eBeeControl builds on Koney and Tetragon and integrates with Koney only through its Kubernetes resources | Decided (2026-12-09) | Saves M2. AGPL rules out copying or importing. Pair B uses Koney, Tetragon and eBeeControl. `WEDGE-E2E.md` now has M2 as "apply a Koney DeceptionPolicy" (ebeecontrol PR #4) | [strategy §13](strategy-positioning.md) |
 
 ## Architecture
 
@@ -71,7 +71,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the dec
 |---|---|---|---|---|
 | X1 | Nothing is called production until the production gate (18 requirements) passes | Decided | "We cannot go to production without being covered" | [plan §1](plan-security-wiring-apis.md) |
 | X2 | Chart RBAC is least privilege. No shared ClusterRole. A CI check enforces it | Decided and done | The earlier chart undid the standalone fixes | [chart RBAC](chart-rbac.md) |
-| X3 | Fine-grained controls everywhere: authentication and least privilege for Earthworm, Quack and Tlapix | Decided | Several endpoints accept unauthenticated writes | [plan F1.5 to F1.8](plan-security-wiring-apis.md) |
+| X3 | Fine-grained controls everywhere: authentication and least privilege for Earthworm, Quack and Tlapix | Decided. In progress: authentication merged in Earthworm (#7, #8), Quack (#3) and Tlapix (#3). Quack privileges, image digests and TLS are not done | Several endpoints accept unauthenticated writes | [plan F1.5 to F1.8](plan-security-wiring-apis.md) |
 | X4 | Safe by default: observe or dry-run, enforce opt-in, "skipped" is never "success" | Decided | | [safety defaults](safety-defaults.md) |
 | X5 | A threat model exists before any production claim | Decided | None exists today | [plan F1.11](plan-security-wiring-apis.md) |
 
@@ -82,7 +82,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the dec
 | Is Cilium allowed on EKS Auto Mode? | Cluster build | Check the AWS docs or a test cluster. Standard EKS if not |
 | Who wrote Quack's scheduler and service code, and where did SCX_MUS come from? | Quack licensing | Answer from the owner and the "patos" team |
 | Is OpenShift supported? arm64? | Support matrix | Decide with the first customer |
-| Does the Koney integration replace milestone M2 of the wedge plan? | The wedge plan | Edit `WEDGE-E2E.md` |
+| ~~Does the Koney integration replace milestone M2 of the wedge plan?~~ | The wedge plan | **Answered (2026-12-09):** yes. `WEDGE-E2E.md` is edited (ebeecontrol PR #4) |
 | Which authentication provider for the SaaS? | SSO work | Needs its own ADR |
 | Team size and Kubernetes experience for operating the SaaS | EKS versus ECS Fargate | Owner input |
 | What do the AI agents do, and what price model? | Positioning | Owner input |

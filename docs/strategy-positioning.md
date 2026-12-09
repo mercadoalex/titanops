@@ -1,6 +1,6 @@
 # Estrategia y posicionamiento frente al mercado de observabilidad de Kubernetes
 
-Fecha: 2026-12-08. Estado: **propuesta para decidir**. Está en español. Lo que no esté respaldado por una fuente o
+Fecha: 2026-12-08. Actualizado: 2026-12-09. Estado: **propuesta para decidir**. Está en español. Lo que no esté respaldado por una fuente o
 por el código lo marco como **Hipótesis**. Etiquetas de estado como en [STATUS.md](STATUS.md).
 
 Este documento responde dos preguntas: ¿tenemos una estrategia sólida?, y ¿cómo nos posicionamos entre los
@@ -85,6 +85,7 @@ aprobación**: no existe L3. Las aprobaciones y los límites de radio de impacto
 1. **eBeeControl se construye sobre Koney y Tetragon.** El hito M2 del plan de la cuña (montar el señuelo) se
    reemplaza por "aplicar una `DeceptionPolicy` de Koney". Se elimina el despliegue propio de señuelos cuando Koney lo
    cubra. Ahorra trabajo y reduce riesgo. Condición: integrar por CRDs, por la licencia AGPL.
+   **Estado (2026-12-09):** decidido (P9 en [decisions](decisions.md)). `WEDGE-E2E.md` ya tiene M2 como "aplicar una `DeceptionPolicy`" (ebeecontrol PR #4).
 2. **Portafolio por prioridad:**
    - **Núcleo:** capa de acción segura + eBeeControl (respuesta) + Quack.
    - **Vertical nuevo:** cargas de IA en Kubernetes (propuesta en `docs/proposals/ai-workloads-module.md`).
@@ -269,7 +270,7 @@ redistribuirlo**.
 
 El hito M2 del plan de la cuña era: *"el despliegue monta el Secret señuelo como archivo donde Tetragon lo vigila"*, es decir,
 escribir y probar nuestro propio código de colocación, rotación y limpieza de señuelos. Koney **ya hace eso** y genera la
-política de Tetragon que lo vigila. Con Koney, M2 pasa a ser *"aplicar una `DeceptionPolicy`"*, que es una tarea mucho más
+política de Tetragon que lo vigila. Con Koney, M2 pasa a ser *"aplicar una `DeceptionPolicy`"* (ya reflejado en `WEDGE-E2E.md`), que es una tarea mucho más
 corta. Nos queda la parte que Koney no hace: **respuesta, aprobación, evidencia y salidas neutrales**.
 
 Se pierde algo: dependemos del proyecto de Dynatrace (su calendario, su diseño, su licencia), y sus alertas están hechas
@@ -330,7 +331,7 @@ guía, no un estudio de mercado.
 
 ### Decisión (2026-12-08): confirmados los pares A, B y C
 
-El dueño del proyecto confirmó la propuesta de abajo. El par D queda para después. Los detalles se cumplen en el plan; el pitch y el plan de la cuña se actualizan en un PR aparte.
+El dueño del proyecto confirmó la propuesta de abajo. El par D queda para después. Los detalles se cumplen en el plan; el plan de la cuña ya se actualizó (ebeecontrol PR #4, 2026-12-09). El pitch sigue pendiente.
 
 ### Lo que se propuso
 

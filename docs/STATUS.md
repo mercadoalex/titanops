@@ -26,6 +26,8 @@ Several modules can change a cluster (cordon nodes, delete pods, create NetworkP
 - authentication on the gateway and on module ingestion endpoints
 - least-privilege RBAC
 
+Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints (Earthworm #7 and #8, Quack #3, Tlapix #3, in their own repositories). Quack still runs privileged, images are not pinned by digest, and there is no TLS yet. The module rows below are not re-reviewed.
+
 ## Platform (this repository)
 
 | Capability | Status | Notes |
