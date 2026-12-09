@@ -73,7 +73,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the dec
 | X2 | Chart RBAC is least privilege. No shared ClusterRole. A CI check enforces it | Decided and done | The earlier chart undid the standalone fixes | [chart RBAC](chart-rbac.md) |
 | X3 | Fine-grained controls everywhere: authentication and least privilege for Earthworm, Quack and Tlapix | Decided. In progress: authentication merged in Earthworm (#7, #8), Quack (#3) and Tlapix (#3). Quack privileges, image digests and TLS are not done | Several endpoints accept unauthenticated writes | [plan F1.5 to F1.8](plan-security-wiring-apis.md) |
 | X4 | Safe by default: observe or dry-run, enforce opt-in, "skipped" is never "success" | Decided | | [safety defaults](safety-defaults.md) |
-| X5 | A threat model exists before any production claim | Decided | None exists today | [plan F1.11](plan-security-wiring-apis.md) |
+| X5 | A threat model exists before any production claim | Decided. v0.1 written 2026-12-09, awaiting review | Six trust boundaries proposed in the document (the plan did not list them). Not independently reviewed | [threat model](threat-model.md), [plan F1.11](plan-security-wiring-apis.md) |
 
 ## Open questions
 
