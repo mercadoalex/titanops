@@ -33,7 +33,7 @@ Nada se considera "producción" hasta que cumpla **todo** esto. Es una lista de 
 | G11 | Reversa (`undo`) de toda acción ejecutada | Falla: no existe |
 | G12 | Límites de tasa, de tamaño de cuerpo y de memoria en toda entrada | Falla: en la mayoría |
 | G13 | Modelo de amenazas escrito, con revisión | Falla: no existe |
-| G14 | Cadena de suministro: acciones fijadas por SHA, SBOM, firma de imágenes, escaneo de vulnerabilidades y de secretos | Falla: solo el operador fija acciones |
+| G14 | Cadena de suministro: acciones fijadas por SHA, SBOM, firma de imágenes, escaneo de vulnerabilidades y de secretos | Parcial: en titanops las acciones están fijadas por SHA y hay `govulncheck`, `npm audit`, gitleaks, licencias, DCO y SBOM en `supply-chain.yml` (sin ejecutar aún en GitHub Actions). Faltan los demás repos y la firma de imágenes |
 | G15 | `LICENSE`, `SECURITY.md` y un canal para reportar vulnerabilidades en cada repo | Falla: faltan `LICENSE` en titanops, tlapix, earthworm |
 | G16 | Un recorrido de punta a punta en un clúster real, con controles negativos | Falla: no existe |
 | G17 | Revisión de seguridad independiente antes de la primera versión estable | Pendiente |
@@ -60,7 +60,7 @@ Cada punto es un PR pequeño con su prueba, por repo. Se agrupan por riesgo, no 
 | F1.9 | Gateway de titanops: TLS (o aviso explícito de que debe ir tras TLS), registro de fallos de autenticación, límite de tasa | titanops | Intentos fallidos aparecen en el log con IP e identidad. Límite por identidad. **Hecho (🟡, sin probar en clúster):** TLS opcional, aviso en HTTP plano, log de fallos con IP e identidad, límites por IP, identidad y fallos, valores Helm ([gateway-auth](gateway-auth.md)) | M |
 | F1.10 | `LICENSE` Apache 2.0, `NOTICE`, `SECURITY.md` en cada repo | todos | Los repos que hoy dicen MIT se alinean. **Ver pregunta de licencia en la sección 6** | S |
 | F1.11 | Modelo de amenazas inicial (STRIDE por frontera) | titanops | Documento con las 6 fronteras y sus controles | M |
-| F1.12 | CI: acciones fijadas por SHA, `govulncheck`/`cargo audit`/`npm audit` que bloquean, escaneo de secretos, SBOM | todos | Un job falla ante una vulnerabilidad alta | M |
+| F1.12 | CI: acciones fijadas por SHA, `govulncheck`/`cargo audit`/`npm audit` que bloquean, escaneo de secretos, SBOM | todos | Un job falla ante una vulnerabilidad alta | M. **Parcial:** titanops en rama `ci/supply-chain-hardening` (acciones por SHA, `supply-chain.yml`, excepciones con caducidad, [supply-chain-security](supply-chain-security.md)). Probado en local: el gate falla con una vulnerabilidad sembrada, una excepción vencida o un commit sin `Signed-off-by`. Pendiente: primera ejecución en GitHub Actions y los demás repos |
 
 ### F2. Contrato de eventos y APIs (P1, antes del cableado)
 
@@ -202,7 +202,7 @@ sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de f
 | Actuadores por clase de acción | ADR 0004 | F4.5 |
 | Almacén PostgreSQL | G8, robustez | F3.6 |
 | Modelo de amenazas | G13 | F1.11 |
-| SBOM y firma de imágenes | G14 | F1.12 |
+| SBOM y firma de imágenes | G14 | F1.12 (SBOM CycloneDX hecho en titanops, 🟡; firma de imágenes ⚪ hasta que se publiquen imágenes) |
 
 ## 6. Decisiones pendientes que bloquean tareas
 

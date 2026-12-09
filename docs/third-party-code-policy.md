@@ -58,11 +58,11 @@ repository.
 
 - **`NOTICE`** lists the copyright holder and every third-party component we copy or modify, with its license.
 - **File headers.** A copied file keeps its original header. A modified copy adds ours.
-- **SBOM.** CI generates a software bill of materials for each release.
+- **SBOM.** CI generates a CycloneDX software bill of materials and attaches it to each release (titanops: `supply-chain.yml`, see [supply-chain-security](supply-chain-security.md)).
 - **License scan.** CI fails on a dependency in the "do not link or copy" or "unusable" classes. Tools: `go-licenses` for
-  Go, `cargo deny` for Rust, `license-checker` or `licensee` for npm.
+  Go, `cargo deny` for Rust, and a lockfile check for npm. The accepted list is `.github/license-allowlist.txt`.
 - **Contributions** should carry a Developer Certificate of Origin sign-off (`Signed-off-by`), so every contributor states
-  they have the right to submit the code. This will be added to `CONTRIBUTING.md`.
+  they have the right to submit the code. CI enforces it on pull requests (`scripts/check-dco.sh`). The text for `CONTRIBUTING.md` is still to be written.
 
 ## Code from AI assistants and the web
 
