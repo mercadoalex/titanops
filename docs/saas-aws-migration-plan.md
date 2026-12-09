@@ -36,12 +36,12 @@ Sizes are rough guesses for one or two engineers, to be replaced with real estim
 | Task | Notes |
 |---|---|
 | Account structure: production, staging, tooling, test clusters (for tier T3) | AWS Organizations |
-| Infrastructure as code in one repository layout, remote state with locking | Reuse `OllinAI-/infra/terraform` where it fits. Decide Terraform or OpenTofu |
+| Infrastructure as code in one repository layout, remote state with locking | Terraform (decided). Reuse `OllinAI-/infra/terraform` where it fits |
 | Network: VPC across zones, private subnets, endpoints for AWS APIs | |
 | EKS Auto Mode cluster in staging, then production | Fall back to ECS Fargate if ADR open decision 1 says so |
 | ECR, with image scanning and signing | |
 | Route 53 and ACM for the domains; CloudFront and WAF in front | |
-| GitHub Actions to AWS by OIDC; no static keys in CI | |
+| GitHub Actions to AWS by OIDC; no static keys in CI. Delivery is push-based (`helm upgrade` by an assumed role) | Needs the shared `.github` repository for reusable workflows |
 | Secrets Manager and KMS; a key for integration secrets | |
 | Logging, metrics and alarms baseline (OpenTelemetry to CloudWatch or managed Prometheus) | |
 | Backups for DynamoDB (point-in-time recovery on) and a restore test | RPO and RTO targets set by the owner |

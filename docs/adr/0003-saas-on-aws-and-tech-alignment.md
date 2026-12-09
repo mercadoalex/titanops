@@ -1,6 +1,6 @@
 # ADR 0003: SaaS on AWS first, and one technology policy for the portfolio
 
-- Status: Proposed
+- Status: Proposed. Stack items marked **Decided** were chosen by the project owner on 2026-12-08
 - Date: 2026-12-08
 - Deciders: project owner
 - Related: [ADR 0001](0001-vendor-neutral-integration.md) (neutral integrations), [ADR 0002](0002-kubernetes-scope.md) (Kubernetes-only), OllinAI ADR-001 (Next.js on Vercel, accepted 2026-06-03, superseded in part by this ADR if accepted)
@@ -58,19 +58,35 @@ cost that made ECS look simpler.
 Condition: if the team that will operate it is one to three people and has no Kubernetes operations
 experience, use **ECS Fargate** first and move later. See the options below.
 
-### 4. Language policy
+### 4. Technology stack
 
-| Use | Language |
-|---|---|
-| Backend services, controllers, gateway, CLIs, anything that runs in a cluster | **Go** |
-| Web UI | **TypeScript + React** |
-| eBPF kernel programs | **C** |
-| eBPF userspace agents that already exist (Tlapix, OllinAI agent) | **Rust**, kept as is. No new Rust components |
-| Tooling, scripts, ML experiments | Python, never shipped as a service |
+| Use | Choice | Status |
+|---|---|---|
+| Backend services, controllers, gateway, CLIs, anything that runs in a cluster | **Go** | **Decided** |
+| Web UI | **TypeScript + React** | **Decided** |
+| eBPF kernel programs | **C** | **Decided** |
+| Scripts and utilities | **Python and Bash** (never shipped as a service) | **Decided** |
+| Infrastructure as code | **Terraform** (HCL stays compatible with OpenTofu, so switching later is cheap) | **Decided** |
+| CI/CD | **GitHub Actions** | **Decided** |
+| eBPF userspace agents | **Go or Rust.** Proposed rule: Go by default (cilium/ebpf with bpf2go), Rust by documented exception | **Open** (decision 8) |
 
-No new language without an ADR. **Existing code is not rewritten because of this policy.** The exceptions
-(eBeeControl in TypeScript, OllinAI's backend in TypeScript) are listed with an owner and a review date in
-the migration plan, and they are reviewed after the eBeeControl wedge proof and after there are customers.
+Rules that go with the decisions:
+
+- No new language or build system without an ADR.
+- **Existing code is not rewritten because of this policy.** The exceptions (eBeeControl in TypeScript, OllinAI's
+  backend in TypeScript, Tlapix and the OllinAI agent in Rust) are listed with an owner and a review date in the
+  migration plan.
+- Bash: `set -euo pipefail`, checked with ShellCheck, and moved to Python when it grows past a page.
+  Python: pinned dependencies, run in CI with a linter.
+- Terraform: remote state with locking, modules per concern, `terraform fmt` and validation in CI. Note that
+  Terraform's license (BSL) restricts offering a competing product. Using it to deploy our own SaaS is fine.
+  If that ever matters, OpenTofu reads the same HCL.
+- GitHub Actions: actions pinned by commit SHA, OIDC to AWS (no stored keys), reusable workflows from the shared
+  `.github` repository, least-privilege `permissions`. Tests that need a real kernel (tier T2) or a real cluster
+  (T3) run on self-hosted or cloud-provisioned runners that the workflow creates through OIDC.
+- Delivery to the cluster starts **push-based**: the workflow runs `helm upgrade` with a role it assumes through
+  OIDC. Adopting a pull-based GitOps controller (Argo CD or Flux) is deferred until drift or multiple environments
+  make it worth a new component.
 
 ### 5. Data
 
@@ -86,7 +102,32 @@ the migration plan, and they are reviewed after the eBeeControl wedge proof and 
   (EKS Pod Identity or IRSA).
 - Secrets in AWS Secrets Manager. Encryption keys in **KMS with envelope encryption**. This replaces the single
   `INTEGRATION_SECRET_ENCRYPTION_KEY` environment variable from OllinAI PR #7 once the migration lands.
-- Images in ECR, signed and scanned. Deploys by GitOps (Argo CD or Flux), decided in Phase 1.
+- Images in ECR, signed and scanned.
+
+## Where the coupling to AWS actually is
+
+"Tied to AWS" needs to be concrete. Kubernetes workloads, Helm charts, Postgres, OpenTelemetry and the Go and
+TypeScript code are portable. The coupling sits in a short list. Leaving is a bounded piece of work per row, done
+only when a customer asks (nothing is built for Azure or Google Cloud now).
+
+| Layer | AWS service | Equivalent elsewhere | Exit cost | How we limit it |
+|---|---|---|---|---|
+| Cluster | EKS, Auto Mode node classes | AKS, GKE | Low to medium: new Terraform module and node settings. Charts unchanged | Keep Auto Mode specifics in one module |
+| Workload identity | Pod Identity or IRSA | Azure and GKE workload identity | Low: same idea, different annotations and IaC | One identity module |
+| Ingress and DNS | ALB controller, ACM, Route 53 | Application Gateway or Front Door, Cloud Load Balancing | Low to medium: annotations and certificates differ | Prefer the Gateway API where it covers the case |
+| **Relational data** | **Aurora PostgreSQL** | Azure Database for PostgreSQL, Cloud SQL, AlloyDB | **Low:** standard SQL and drivers | Use only common Postgres features |
+| **Key-value data** | **DynamoDB (OllinAI today)** | No true equivalent (Cosmos DB, Bigtable and Firestore differ in model) | **High:** the data model and access code must change | Repository interface, then the Postgres gate in the plan. **This is the real lock-in** |
+| Queues and events | SQS, EventBridge | Service Bus, Event Grid, Pub/Sub | Medium: delivery semantics differ (ordering, dead letters, visibility timeout) | A queue interface with contract tests that pin the semantics we rely on |
+| Object storage | S3 | Blob Storage, Cloud Storage | Low | Storage interface |
+| Keys and secrets | KMS, Secrets Manager | Key Vault, Cloud KMS and Secret Manager | Low: envelope encryption is the same pattern | Key interface; External Secrets Operator for pod secrets |
+| Edge | CloudFront, WAF | Front Door, Cloud CDN and Armor | Medium, configuration only | Keep rules in IaC, not in code |
+| Observability | CloudWatch, managed Prometheus | Azure Monitor, Cloud Monitoring | Low if we emit OpenTelemetry and Prometheus formats | Do not call CloudWatch APIs from services |
+| IaC | Terraform AWS provider | Terraform Azure and Google providers | Medium: the HCL is rewritten per cloud, the structure is not | Module boundaries that follow the rows above |
+| CI trust | GitHub OIDC to AWS | GitHub OIDC to Azure and Google | Low | Role names and trust policies in one module |
+
+"Until there are adapters" therefore means: until someone writes the Azure or Google module and the three or four
+interface implementations (queue, storage, keys, and the data store for OllinAI). It is not a technical barrier,
+and for a team that already operates these services it is mostly Terraform work and one data-layer decision.
 
 ## Options considered
 
@@ -156,8 +197,9 @@ Costs and risks:
 1. **Team size and Kubernetes experience** of whoever operates the SaaS (EKS Auto Mode versus ECS Fargate).
 2. **Database:** accept PostgreSQL as primary, and when to migrate OllinAI (the gate).
 3. **Authentication provider.**
-4. **GitOps tool** (Argo CD or Flux) and **Terraform versus OpenTofu**.
+4. ~~GitOps tool and Terraform versus OpenTofu~~ **Decided:** Terraform and GitHub Actions, push-based delivery first.
 5. **License** for the open-source parts.
 6. **Region(s)** and data-residency promises. OllinAI's design mentions cross-account residency. That is not
    audited here.
 7. **Whether the TypeScript exceptions** (eBeeControl, OllinAI backend) move to Go, and when.
+8. **eBPF userspace agents: Go or Rust.** Proposed rule: Go by default, Rust by documented exception. Tradeoffs: Go has one language with the platform, cilium/ebpf with bpf2go, client-go, and a lower hiring and review cost, but a garbage collector in a per-node agent. Rust (aya) has no GC, a smaller memory footprint and memory safety, but a second toolchain and a smaller Kubernetes library ecosystem. Existing Rust (Tlapix, OllinAI agent) stays.
