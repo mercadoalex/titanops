@@ -99,8 +99,8 @@ aprobación**: no existe L3. Las aprobaciones y los límites de radio de impacto
 
 | Prueba | Qué hace | Criterio de decisión |
 |---|---|---|
-| **Teardown en un clúster de pruebas** | Instalar Tetragon + Koney (y Falco si se quiere) y compararlos con eBeeControl en el mismo escenario: ¿qué falta para llegar de la alerta a una contención segura y auditada? | Si Koney + Tetragon + un runbook ya cubren L3 con aprobación, nuestra capa tiene poco valor. Si no, medimos la distancia |
-| **Teardown de AI SRE** | Probar Komodor (o su versión de prueba) y un agente OSS sobre el mismo incidente. ¿Ejecutan con aprobación, reversa y auditoría, o solo investigan? | Confirma o descarta la hipótesis de la escalera |
+| **Comparativa práctica (teardown) en un clúster de pruebas** | Instalar Tetragon + Koney (y Falco si se quiere) y compararlos con eBeeControl en el mismo escenario: ¿qué falta para llegar de la alerta a una contención segura y auditada? | Si Koney + Tetragon + un runbook ya cubren L3 con aprobación, nuestra capa tiene poco valor. Si no, medimos la distancia |
+| **Comparativa práctica (teardown) de AI SRE** | Probar Komodor (o su versión de prueba) y un agente OSS sobre el mismo incidente. ¿Ejecutan con aprobación, reversa y auditoría, o solo investigan? | Confirma o descarta la hipótesis de la escalera |
 | **10 a 15 entrevistas** | Con equipos de plataforma y seguridad: qué los frena para activar acciones automáticas, qué pagarían, qué ya tienen | Si nadie nombra la confianza en la acción como freno, la tesis se debilita |
 | **Una corrida de punta a punta** | El plan `WEDGE-E2E` (ebeecontrol PR #3), ajustado por el cambio de M2 | Criterios ya fijados en ese plan |
 
@@ -124,6 +124,156 @@ no se distingue de lo que ya existe, se replantea el posicionamiento antes de re
 | Los incumbentes entran en cargas de IA más rápido de lo que llegamos | Enfocarse en lo causal y en la acción, no en métricas |
 | Dispersión del equipo | Portafolio por prioridad (sección 5) |
 | Evidencia insuficiente para inversionistas | Una corrida de punta a punta antes del pitch |
+
+## 9. Diferenciación: análisis a fondo
+
+Dirección del dueño del proyecto (2026-12-08): **no pelear la guerra del RCA**. La diferencia está en Koney, eBPF,
+CDC con Lactifluus y Debezium, agentes de IA y un precio mucho menor que el de Datadog.
+
+| Diferenciador | ¿Es exclusivo nuestro? | Evidencia | Veredicto | Qué lo haría defendible |
+|---|---|---|---|---|
+| **Koney** | No. Es un proyecto de Dynatrace (AGPL-3.0) | Reenvía sus alertas de forma nativa a Dynatrace | Es un **componente**, no un foso. Pero su integración nativa es con un solo proveedor | "Koney sin Dynatrace": respuesta y salidas neutrales sobre sus señales. Es una hipótesis a comprobar |
+| **eBPF** | No. Se está estandarizando | OpenTelemetry eBPF Instrumentation, Tetragon, Coroot, Pixie | Ya no diferencia por sí solo | Señales que otros no usan (sched_ext, señuelos, TLS) y **correlacionadas** entre sí |
+| **CDC con Lactifluus + Debezium** | Parece la pieza más inusual del portafolio | **No investigué el panorama de CDC en Kubernetes** (la herramienta de búsqueda no estaba disponible en esta pasada) | **Por investigar.** Prometedora, sin respaldo todavía | Cambios de datos correlacionados con despliegues y señales de kernel. Hoy Lactifluus solo cubre PostgreSQL y no emite eventos neutrales a titanops |
+| **Agentes de IA** | No. Todos los competidores los tienen | Datadog, Komodor, Metoro, agentes OSS | No diferencia | Que sean de código abierto, con **modelo propio o local** (los datos no salen del clúster) y **acotados por guardas y aprobación**. Falta definir qué tareas hacen |
+| **Precio** | No. groundcover (precio por nodo), Coroot y otros también compiten por costo | Comparativas de Metoro y groundcover | **No es un foso.** "Más barato que Datadog" se copia | Costo marginal bajo por diseño (Apache-2.0, autohospedable, eBPF sin ingesta por GB) y un modelo de precios claro. Necesita números |
+
+Una limitación importante del CDC: **solo ve escrituras** (lee el registro de transacciones). No ve `SELECT`. Un señuelo
+en una base de datos solo detectaría que alguien lo **modifica o borra**, no que lo **lee**.
+
+### Lectura honesta
+
+Ninguna de las cinco cosas, por sí sola, es un foso. Lo que puede serlo es la **combinación y cómo se entrega**:
+
+> Señales de alta precisión (señuelos, kernel, cambios de datos) **correlacionadas** entre sí y con los cambios de
+> despliegue, con respuesta **aprobada por una persona**, en código abierto (Apache-2.0), neutral respecto al proveedor
+> y a una fracción del costo.
+
+Es una hipótesis, no un hecho. Se comprueba con la comparativa práctica y las entrevistas (sección 6), y con números de
+costo que hoy no tenemos.
+
+Preguntas que necesito para afinarlo:
+1. ¿Qué tareas concretas harían los **agentes de IA**? (investigar, redactar políticas, proponer acciones, explicar). Cada una compite en un lugar distinto.
+2. ¿Qué número de precio tienes en mente (por nodo, por clúster, gratis + soporte)?
+3. ¿Hay clientes o contactos con bases de datos en Kubernetes que quieran probar Lactifluus?
+
+## 10. ¿Más de una cuña?
+
+Sí se puede, con condiciones. Una cuña es una apuesta con un comprador, un valor en días y una prueba medible.
+Más de una divide un equipo pequeño. Una regla práctica: **una cuña principal y una exploración acotada.**
+
+| Cuña | Comprador | Piezas | Estado de la evidencia | Esfuerzo hasta una prueba |
+|---|---|---|---|---|
+| **W1. Engaño + respuesta segura** | Seguridad y plataforma | eBeeControl, Koney, Tetragon | Plan listo (`WEDGE-E2E`). Competidores identificados | Medio. Mucho ya está definido |
+| **W2. Cambios de datos en Kubernetes** | Plataforma y datos | Lactifluus, Debezium, contexto de OllinAI | **Panorama no investigado** | Medio. Lactifluus existe. Falta un evento neutral y una prueba con una base de datos real |
+| **W3. Cargas de IA** | Plataforma de ML | Quack, eBPF, GPU | Competidores fuertes en métricas. Hueco causal por comprobar | Alto: nodos con GPU y alto costo |
+
+**Propuesta:**
+- **W1 es la principal.** Es la que tiene plan, comprador claro y no depende de hardware caro.
+- **W2 como exploración con tiempo limitado** (dos semanas): investigar el panorama, correr Lactifluus sobre un PostgreSQL real
+  en un clúster de pruebas, emitir un evento neutral y hacer 5 entrevistas. Al final se decide: promoverla, pausarla o descartarla.
+- **W3 queda después** de que W1 tenga su primera prueba (ver `docs/proposals/ai-workloads-module.md`).
+- Las cuñas comparten la **plataforma** (eventos, aprobaciones, auditoría, guardas), así que el trabajo de la capa de acción
+  segura sirve a todas. Eso reduce el costo de tener más de una.
+- **Regla de parada:** si W2 consume más de una cuarta parte del esfuerzo antes de su decisión, se pausa.
+
+## 11. Glosario
+
+**Teardown (comparativa práctica).** Viene del mundo del hardware: desarmar un producto de la competencia para ver cómo está
+hecho. Aquí significa **instalar el producto competidor, correr el mismo escenario que el nuestro y anotar qué hace y qué no**.
+Es una prueba de mercado, no la acción de apagar infraestructura (en ese sentido de "tear down" no se usa aquí).
+
+## 12. eBeeControl hoy: L2, "enforce" y qué falta para L3
+
+**Resumen:** el modo por defecto (`dry-run`) es L2, propone y registra. El modo `enforce` ejecuta **sin que una persona
+intervenga**, y no existe una reversa. Eso es más autonomía de la que mi escalera permite en L4.
+
+### Qué pasa hoy, paso a paso
+
+1. Llega un evento de acceso a un señuelo.
+2. Se clasifica (`low` a `critical`) con el contexto del pod. Si el contexto falta o está viejo, se retiene el aislamiento (PR #1 y #2).
+3. El planificador arma un plan: en `high` y `critical`, aislar el pod y bloquear su entrada, más más señuelos.
+4. El ejecutor recorre el plan **por prioridad y ejecuta cada acción sin esperar a nadie** (`executeResponse`, con hasta 3 reintentos).
+5. Antes de cada acción, la guarda decide si se permite:
+
+| Control | Existe |
+|---|---|
+| Modo `dry-run` por defecto, `enforce` explícito | Sí |
+| Namespaces protegidos (`kube-system`, etc.) | Sí |
+| Validación de nombres de pod y namespace | Sí |
+| Enfriamiento (15 min por pod y acción) y tope de 10 acciones por hora | Sí, en memoria: un reinicio los borra |
+| Aislamiento solo del pod que tocó el señuelo (etiqueta + NetworkPolicy) | Sí (PR #1) |
+| Contexto ausente o viejo retiene el aislamiento | Sí (PR #2) |
+| **Una persona aprueba antes de actuar** | **No** |
+| **Caducidad de una propuesta no aprobada** | **No** |
+| **Reversa (`undo`)** | **No** (no hay código de deshacer) |
+| Vista previa del radio de impacto | No |
+
+### Qué significa cada nivel en la práctica
+
+| Nivel | Qué ocurre | eBeeControl |
+|---|---|---|
+| **L2, propone** | Genera el plan y lo registra. No toca el clúster | `dry-run` (por defecto) |
+| **L3, actúa con aprobación** | El plan queda **pendiente**. Una persona identificada lo aprueba o lo rechaza. Si nadie responde, caduca y no se ejecuta. Se aplica, se audita y se puede deshacer | **No existe** |
+| **L4, actúa dentro de límites** | Ejecuta solo acciones reversibles y de bajo impacto, dentro de un radio acotado, con auditoría | `enforce` se parece, pero **sin reversa**, así que no cumple |
+
+### Por qué importa
+
+Un falso positivo es creíble: un administrador que entra con `kubectl exec` y lee el archivo señuelo, o un respaldo que recorre
+el sistema de archivos. En `enforce`, hoy eso **aísla un pod de producción sin que nadie lo vea antes**. Las guardas
+reducen el daño (un solo pod, tope por hora, namespaces protegidos), pero no lo evitan.
+
+### Qué hay que construir para L3
+
+(En el plan, frente F4 de `docs/plan-security-wiring-apis.md`.)
+
+1. Estado **propuesta pendiente** en lugar de ejecutar de inmediato.
+2. Aprobación con **identidad real** (OIDC o los tokens del gateway) y registro de quién aprobó.
+3. **Caducidad** (por ejemplo, 15 minutos).
+4. **Notificación** de la propuesta (webhook firmado).
+5. **Vista previa del radio de impacto.**
+6. **Undo** probado.
+7. Una sola implementación de la guarda (hoy hay tres).
+
+## 13. AGPL y Koney: qué obliga y qué no
+
+**La licencia de Koney es AGPL-3.0.** Nuestro código será Apache-2.0. Son compatibles si los mantenemos como **programas
+separados**. Esto no es asesoría legal: antes del lanzamiento conviene que lo revise un abogado.
+
+### Qué es la AGPL
+
+Es una licencia de copyleft fuerte. Dos reglas importan:
+1. Si **combinas** código AGPL con el tuyo en un mismo programa y lo distribuyes, **todo el conjunto** debe ser AGPL.
+2. Si **modificas** un programa AGPL y lo ofreces como servicio por red, debes **publicar tus modificaciones** (la cláusula
+   de red, la diferencia con la GPL normal).
+
+### Qué es "integrar solo por CRDs"
+
+Koney corre en el clúster como un operador. Nosotros **creamos recursos de Kubernetes** (`DeceptionPolicy`) y Koney reacciona.
+Es un programa distinto que se comunica con el nuestro por la API de Kubernetes, es decir, **datos**, no código enlazado.
+En general eso **no crea una obra derivada**, y nuestro código sigue siendo Apache-2.0.
+
+| Hacer esto está bien | Hacer esto nos obligaría a AGPL |
+|---|---|
+| Crear y leer `DeceptionPolicy` con un cliente dinámico de Kubernetes y estructuras que escribimos nosotros | **Copiar** código de Koney a nuestro repositorio |
+| Pedir al usuario que instale Koney desde su repositorio (chart upstream) | **Importar** sus paquetes Go (por ejemplo sus tipos de API) para que se compilen dentro de nuestro binario |
+| Documentar los campos de la política que usamos | **Modificar** Koney y ofrecerlo como servicio sin publicar los cambios |
+| | Copiar sus esquemas de CRD o su chart dentro de nuestro paquete como si fueran nuestros |
+
+Para el SaaS: si solo usamos Koney sin modificar, dentro del clúster del cliente, no hay obligación de publicar nada nuestro.
+Si lo distribuimos nosotros (empaquetado en nuestro chart o nuestra imagen), cumplimos la AGPL **para ese componente**
+(licencia, aviso y acceso al código fuente de Koney), y sigue siendo un componente separado. La opción más sencilla es **no
+redistribuirlo**.
+
+### "Ahorra trabajo": a qué me refería
+
+El hito M2 del plan de la cuña era: *"el despliegue monta el Secret señuelo como archivo donde Tetragon lo vigila"*, es decir,
+escribir y probar nuestro propio código de colocación, rotación y limpieza de señuelos. Koney **ya hace eso** y genera la
+política de Tetragon que lo vigila. Con Koney, M2 pasa a ser *"aplicar una `DeceptionPolicy`"*, que es una tarea mucho más
+corta. Nos queda la parte que Koney no hace: **respuesta, aprobación, evidencia y salidas neutrales**.
+
+Se pierde algo: dependemos del proyecto de Dynatrace (su calendario, su diseño, su licencia), y sus alertas están hechas
+para Dynatrace. Nosotros consumiríamos los eventos de Tetragon directamente.
 
 ## Fuentes
 
