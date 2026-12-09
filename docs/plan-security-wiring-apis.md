@@ -1,6 +1,6 @@
 # Plan: seguridad, cableado y APIs
 
-Fecha: 2026-12-08. Está en español. Estado: **propuesta**. Parte de la [revisión de arquitectura](architecture-review-2026-12.md)
+Fecha: 2026-12-08. Actualizado: 2026-12-09 (estado de F1.5, F1.6, F1.8 y F5). Está en español. Estado: **propuesta**. Parte de la [revisión de arquitectura](architecture-review-2026-12.md)
 y de las decisiones del dueño del proyecto:
 
 - Hay que cablear la plataforma y arreglar las APIs.
@@ -20,7 +20,7 @@ Nada se considera "producción" hasta que cumpla **todo** esto. Es una lista de 
 
 | # | Requisito | Hoy |
 |---|---|---|
-| G1 | Todo endpoint (HTTP, WebSocket, gRPC) autentica, o está documentado como público y sin datos | Falla: earthworm, tlapix, quack `/decisions`, NATS y gRPC del chart |
+| G1 | Todo endpoint (HTTP, WebSocket, gRPC) autentica, o está documentado como público y sin datos | Parcial: earthworm (#7, #8), tlapix (#3) y quack `/decisions` (#3) ya autentican. Faltan NATS y gRPC del chart |
 | G2 | Autorización por rol y por acción, con mínimos privilegios | Parcial: gateway tiene `viewer` y `operator` |
 | G3 | TLS en todo tráfico que lleve credenciales o datos operativos | Falla: gateway en HTTP plano |
 | G4 | RBAC de Kubernetes mínimo, verificado en CI | **Hecho en titanops** (PR #26). Falta en quack, earthworm |
@@ -53,10 +53,10 @@ Cada punto es un PR pequeño con su prueba, por repo. Se agrupan por riesgo, no 
 | F1.2 | Fusionar OllinAI #7 y poner la clave de cifrado | OllinAI- | Colector exige firma, tenant sale de la integración, secretos cifrados | S |
 | F1.3 | Proteger o desactivar las rutas stub (ver sección 4) | OllinAI- | Ninguna ruta devuelve datos inventados ni acepta llamadas sin sesión y tenant | S |
 | F1.4 | Quitar la llave IAM de la salida de Terraform, un rol por Lambda | OllinAI- | `terraform output` no contiene secretos. Roles con mínimos verbos y sin `Scan` general | M |
-| F1.5 | Earthworm: token en `/api/heartbeat`, `/api/ebpf/events` y WebSocket, `CheckOrigin` con lista de orígenes | earthworm | Sin token válido: 401. Origen no listado: rechazado. Prueba que un latido falso no llega a la detección | M |
-| F1.6 | Quack: manejador `/health`, token en `/decisions`, `MCPAuthRequired` en `true` por defecto, imagen fijada por digest | quack | El probe responde. Sin token: 401. Despliegue sin `:latest` | S |
+| F1.5 | Earthworm: token en `/api/heartbeat`, `/api/ebpf/events` y WebSocket, `CheckOrigin` con lista de orígenes | earthworm | Sin token válido: 401. Origen no listado: rechazado. Prueba que un latido falso no llega a la detección. **Hecho:** earthworm PR #7. El panel usa un token de portador (PR #8) | M |
+| F1.6 | Quack: manejador `/health`, token en `/decisions`, `MCPAuthRequired` en `true` por defecto, imagen fijada por digest | quack | El probe responde. Sin token: 401. Despliegue sin `:latest`. **Parcial:** quack PR #3 agrega `/health`, exige token en `/decisions` y rechaza enlaces no loopback sin autenticación. **Falta** fijar la imagen por digest | S |
 | F1.7 | Quack: reducir privilegios a las capacidades necesarias (probar si sched_ext lo permite sin `privileged`) | quack | Lista de capacidades justificada, o una nota explicando por qué no se puede. Se prueba en un nodo con kernel 6.12 | M |
-| F1.8 | Tlapix: autenticación del panel web y de `/metrics`, Ingress apagado por defecto | tlapix | Sin token: 401. Prueba de chart que Ingress está desactivado | S |
+| F1.8 | Tlapix: autenticación del panel web y de `/metrics`, Ingress apagado por defecto | tlapix | Sin token: 401. Prueba de chart que Ingress está desactivado. **Hecho:** tlapix PR #3 (también XSS del panel) | S |
 | F1.9 | Gateway de titanops: TLS (o aviso explícito de que debe ir tras TLS), registro de fallos de autenticación, límite de tasa | titanops | Intentos fallidos aparecen en el log con IP e identidad. Límite por identidad | M |
 | F1.10 | `LICENSE` Apache 2.0, `NOTICE`, `SECURITY.md` en cada repo | todos | Los repos que hoy dicen MIT se alinean. **Ver pregunta de licencia en la sección 6** | S |
 | F1.11 | Modelo de amenazas inicial (STRIDE por frontera) | titanops | Documento con las 6 fronteras y sus controles | M |
@@ -137,7 +137,7 @@ Hace falta construir esto para cumplir G10 y G11. No existe hoy.
 
 ### F5. Cuña de eBeeControl, ajustada
 
-Cambios respecto a `WEDGE-E2E.md` (ebeecontrol, PR #3 ya fusionado). **Aún no editado**, esperan tu confirmación:
+Cambios respecto a `WEDGE-E2E.md` (ebeecontrol, PR #3 ya fusionado). **Editado y fusionado en ebeecontrol PR #4** (2026-12-09):
 
 - **M2** deja de ser "montar el señuelo con código propio" y pasa a **aplicar una `DeceptionPolicy` de Koney** (ver sección 3).
 - **M5** (aprobación) se alinea con F4.1 a F4.4.
