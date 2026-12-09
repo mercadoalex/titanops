@@ -59,9 +59,15 @@ type CloudEventData struct {
 
 // ToCloudEvent wraps a valid event in a CloudEvents envelope. It refuses an event that
 // fails Validate, judged at the event's own time, so an old event can still be exported.
-// That includes the year range, so the time always parses again. The output always passes
-// ParseCloudEvent. A receiver that calls Validate with its own clock still rejects an event
-// older than MaxAge or too far in the future: that is the replay window, not a codec rule.
+// That includes the year range, so the time always parses again.
+//
+// The size bound holds only for the bytes made by MarshalCloudEvent, which turns off HTML
+// escaping. Encoding the returned CloudEvent with plain json.Marshal escapes <, > and & to
+// six bytes each, so the result can exceed MaxCloudEventBytes and fail ParseCloudEvent.
+// Use MarshalCloudEvent, or an encoder with SetEscapeHTML(false).
+//
+// A receiver that calls Validate with its own clock still rejects an event older than
+// MaxAge or too far in the future: that is the replay window, not a codec rule.
 func ToCloudEvent(e Event) (CloudEvent, error) {
 	if e.Time.IsZero() {
 		return CloudEvent{}, &ValidationError{Violations: []Violation{{Field: "time", Code: CodeRequired, Message: "required"}}}

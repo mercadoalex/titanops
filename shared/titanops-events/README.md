@@ -14,17 +14,26 @@ if err == nil {
 - `Validate` / `Check`: every rule and limit are in `validate.go`. Errors never echo the rejected value. The size limit
   is the real protobuf size. The secret screen is best effort: it checks known token shapes (AWS, GitHub, Slack,
   GitLab, `sk-`, JWT, PEM), URLs with `user:pass@`, `Authorization` header values and `password=`-style assignments in
-  values, and credential-like words in keys. Keys match on whole words, so `token_count` and `tokens_per_second` pass
-  while `token`, `api_key`, `auth` and `pwd` do not. Control characters, line and paragraph separators, and all
+  values, and credential-like words in keys. Key rules: strong words anywhere in the key (`password`, `secret`,
+  `credential`, `creds`, `sshkey`, `jwt`, `apikey`, ...) are rejected, except `secretary`; the weak words `token`,
+  `tokens`, `auth`, `pwd`, `cookie`, `bearer`, `cred` and a bare `key` are rejected as whole words. They are accepted
+  when the next word is a measurement or status (`token_count`, `tokens_per_second`, `token_id`, `tokens_used`,
+  `token_budget`, `auth_failures`) and `token`/`tokens` after an LLM usage word (`prompt_tokens`,
+  `completion_tokens`, `input_tokens`, `total_tokens`). `api_token`, `access_token`, `auth_token`, `token` and `bearer`
+  stay rejected. A word glued into one segment (`tokenvalue`) is not split: the screen is a safety net. Control characters, line and paragraph separators, and all
   Unicode format characters (zero-width, bidi controls) are rejected in text and in identifiers. The year must be
-  0001 to 9999.
+  0001 to 9999. This also rejects ZWJ emoji sequences and ZWNJ in Persian and Indic text (decision A13).
+- `ValidateWire` / `CheckWire`: `Validate` plus rejection of `trust_level` `internal`. Ingest code must use these, after
+  `ApplyIdentity`, and never plain `Validate`/`Check`, which accept `internal` for events the core built itself.
 - `MarshalProto` / `UnmarshalProto`: deterministic encoding, 64 KiB input limit, unknown enum values rejected.
 - `MarshalCloudEvent` / `ParseCloudEvent`: type `io.titanops.event.v1`. Marshal refuses invalid events (judged at the
-  event's own time, so old events can be exported) and its output always parses. A receiver's `Validate` still
-  applies the age window. Parse rejects unknown, duplicate and differently cased keys in schema objects, trailing
+  event's own time, so old events can be exported) and its output always parses. Only `MarshalCloudEvent` guarantees the
+  size bound: `ToCloudEvent` followed by plain `json.Marshal` escapes `<`, `>` and `&` to six bytes and can exceed
+  `MaxCloudEventBytes`. A receiver's `Validate` still applies the age window. Parse rejects unknown, duplicate and differently cased keys in schema objects, trailing
   data, and an envelope whose `source`, `subject` or extension attributes disagree with `data`.
 - `ApplyIdentity`: ingest code must call it on every event from outside the core, before `Validate`. It replaces
-  `trust_level` (never `internal`) and, for an authenticated channel, `source.module` and `source.instance`. The
+  `trust_level` (never `internal`) and, for an authenticated channel, always `source.module` and `source.instance`
+  (an empty identity instance clears the claimed one). Then call `CheckWire`. The
   `trust_level` and `source.module` in a wire event are claims. **Nothing in this module authenticates a sender**:
   until F3.8 (⚪ Planned) provides a channel identity, every ingested event is `unauthenticated`.
 - No numeric or unit fields in v1: measurements travel as strings in evidence attributes (max 512 bytes). F2.3 must

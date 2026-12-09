@@ -2,6 +2,7 @@ package events
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -66,6 +67,11 @@ func TestSecretKeys(t *testing.T) {
 		"token", "api_token", "auth_token", "authtoken", "secret", "client_secret", "credentials", "cookie",
 		"authorization", "bearer", "ssh_key", "apiKey", "authToken", "db.password", "example.com/token",
 		"pass" + "\u200b" + "word",
+		// Coherence: creds, sshkey, jwt and secret words are rejected; tokens alone and after a
+		// non-usage word are rejected.
+		"creds", "user_creds", "sshkey", "ssh_key", "jwt", "id_jwt", "cred", "secret_santa", "tokens", "refresh_token",
+		"bearer_token", "session_key", "access_token", "oauth_token", "token_value", "clientsecret",
+		"prompt_api_token", "total_auth_token",
 	}
 	for _, k := range rejected {
 		if !secretKey(k) {
@@ -76,11 +82,51 @@ func TestSecretKeys(t *testing.T) {
 		"token_count", "tokens_per_second", "token_limit", "auth_failures", "auth_type", "cache_key", "key_count",
 		"primary_key_index", "gap_seconds", "threshold_seconds", "keyboard", "monkey", "author", "authority",
 		"tokenizer", "session_id", "latency_ms", "risk_score",
+		// LLM usage counters (ollinai) and other metadata about a token, not the token.
+		"prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "tokens_used",
+		"token_budget", "tokens_in", "tokens_out", "cached_tokens", "reasoning_tokens", "promptTokens", "totalTokens",
+		"token_expiry", "token_valid", "token_id", "tokenid", "tokenId", "auth_denied", "auth_user",
+		// A secretary is not a secret.
+		"secretary", "secretariat",
 	}
 	for _, k := range accepted {
 		if secretKey(k) {
 			t.Errorf("secretKey(%q) = true, false positive", k)
 		}
+	}
+}
+
+func TestLLMUsageKeysAreAcceptedByValidate(t *testing.T) {
+	for _, k := range []string{"prompt_tokens", "completion_tokens", "input_tokens", "total_tokens", "tokens_used", "token_budget"} {
+		e := validEvent()
+		e.Evidence[0].Attributes[k] = "1200"
+		e.Labels[k] = "1200"
+		if vs := Validate(e, opts()); len(vs) != 0 {
+			t.Errorf("usage key %q rejected: %v", k, vs)
+		}
+	}
+}
+
+func TestCredentialKeysAreRejectedByValidate(t *testing.T) {
+	for _, k := range []string{"token", "api_token", "access_token", "auth_token", "bearer", "secret", "password", "pwd", "key", "creds", "sshkey", "jwt"} {
+		e := validEvent()
+		e.Evidence[0].Attributes[k] = "x"
+		if codes(Validate(e, opts()))["evidence[0].attributes."+k] != CodePossibleSecret {
+			t.Errorf("attribute key %q accepted", k)
+		}
+		e = validEvent()
+		e.Labels[k] = "x"
+		if codes(Validate(e, opts()))["labels."+k] != CodePossibleSecret {
+			t.Errorf("label key %q accepted", k)
+		}
+	}
+}
+
+func TestJWTWithoutEyJPayloadIsRejected(t *testing.T) {
+	e := validEvent()
+	e.Evidence[0].Summary = "eyJ" + "hbGciOiJIUzI1NiJ9" + "." + "c29tZXBheWxvYWQxMjM0" + "." + "c2lnbmF0dXJlMTIzNDU2"
+	if codes(Validate(e, opts()))["evidence[0].summary"] != CodePossibleSecret {
+		t.Fatal("JWT-looking value accepted")
 	}
 }
 
@@ -196,12 +242,42 @@ func TestApplyIdentityOverwritesWireClaims(t *testing.T) {
 		t.Fatalf("identity not applied: %+v %q", got.Source, got.TrustLevel)
 	}
 	got = ApplyIdentity(claim, Identity{Authenticated: true, Module: "quack"})
-	if got.Source.Instance != "spoofed" {
-		t.Fatal("instance without identity value should be kept")
+	if got.Source.Instance != "" || got.Source.Module != "quack" {
+		t.Fatalf("authenticated identity without instance must clear the claimed instance: %+v", got.Source)
+	}
+	if vs := Validate(got, opts()); len(vs) != 0 {
+		t.Fatalf("cleared instance should still validate: %v", vs)
 	}
 	for _, id := range []Identity{{}, {Authenticated: true, Module: "quack"}} {
 		if ApplyIdentity(claim, id).TrustLevel == TrustInternal {
 			t.Fatal("ApplyIdentity must never produce internal")
+		}
+	}
+}
+
+func TestValidateWireRejectsInternal(t *testing.T) {
+	e := validEvent()
+	e.TrustLevel = TrustInternal
+	if len(Validate(e, opts())) != 0 {
+		t.Fatal("plain Validate is expected to accept internal (core-built events)")
+	}
+	if codes(ValidateWire(e, opts()))["trust_level"] != CodeUnknownValue {
+		t.Fatal("ValidateWire accepted internal")
+	}
+	if err := CheckWire(e, opts()); err == nil {
+		t.Fatal("CheckWire accepted internal")
+	}
+	for _, tl := range []TrustLevel{TrustUnauthenticated, TrustChannelAuthenticated} {
+		e.TrustLevel = tl
+		if err := CheckWire(e, opts()); err != nil {
+			t.Fatalf("%s rejected: %v", tl, err)
+		}
+	}
+	// The ingest path: whatever the wire claims, ApplyIdentity then CheckWire accepts it.
+	e.TrustLevel = TrustInternal
+	for _, id := range []Identity{{}, {Authenticated: true, Module: "quack", Instance: "quack-0"}} {
+		if err := CheckWire(ApplyIdentity(e, id), opts()); err != nil {
+			t.Fatalf("ingest path rejected: %v", err)
 		}
 	}
 }
@@ -348,6 +424,36 @@ func TestToCloudEventOutputAlwaysParses(t *testing.T) {
 	}
 	if codes(Validate(got, opts()))["time"] != CodeTimeSkew {
 		t.Fatal("receiver must still apply the age window")
+	}
+}
+
+// ToCloudEvent alone does not guarantee the size bound: plain json.Marshal escapes < to six
+// bytes. MarshalCloudEvent does, and its output parses.
+func TestPlainJSONMarshalOfToCloudEventCanExceedTheLimit(t *testing.T) {
+	e := nearLimitEvent(t, "<")
+	ce, err := ToCloudEvent(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := json.Marshal(ce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain) <= MaxCloudEventBytes {
+		t.Fatalf("expected plain json.Marshal to exceed the limit, got %d bytes", len(plain))
+	}
+	if _, err := ParseCloudEvent(plain); err == nil {
+		t.Fatal("oversized plain encoding parsed")
+	}
+	good, err := MarshalCloudEvent(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(good) > MaxCloudEventBytes {
+		t.Fatalf("MarshalCloudEvent exceeds the limit: %d", len(good))
+	}
+	if _, err := ParseCloudEvent(good); err != nil {
+		t.Fatalf("MarshalCloudEvent output does not parse: %v", err)
 	}
 }
 

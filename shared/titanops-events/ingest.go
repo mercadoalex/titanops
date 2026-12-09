@@ -9,7 +9,8 @@ type Identity struct {
 	// when Authenticated is true.
 	Module string
 	// Instance is the emitting instance derived from the authenticated identity. It is used
-	// only when Authenticated is true and not empty.
+	// only when Authenticated is true. If it is empty, source.instance is cleared: a sender
+	// can never name another pod as the emitter.
 	Instance string
 }
 
@@ -19,11 +20,13 @@ type Identity struct {
 //   - TrustLevel is TrustChannelAuthenticated if id.Authenticated, else
 //     TrustUnauthenticated. A sender can never get TrustInternal this way, whatever the
 //     body says. TrustInternal is set only by code inside the core, on events it built.
-//   - If id.Authenticated, Source.Module (and Source.Instance, if id.Instance is set) come
-//     from id. Otherwise Source stays as sent and is only a claim.
+//   - If id.Authenticated, Source.Module and Source.Instance are always replaced by id.Module
+//     and id.Instance, so an empty id.Instance clears the sender's claim. Otherwise Source
+//     stays as sent and is only a claim, marked by trust_level unauthenticated.
 //
 // Ingest code (F2.2, and the authenticated channel of F3.8) must call this on every event
-// from outside the core, before Validate. Nothing in this module authenticates a sender:
+// from outside the core, and then CheckWire (not plain Check), which also rejects a wire
+// "internal" if a code path ever skipped this function. Nothing in this module authenticates a sender:
 // until F3.8 delivers a channel identity, callers can only pass Identity{} and every event
 // is unauthenticated. The result does not alias the maps and slices of e.
 func ApplyIdentity(e Event, id Identity) Event {
@@ -36,9 +39,7 @@ func ApplyIdentity(e Event, id Identity) Event {
 	if id.Authenticated {
 		out.TrustLevel = TrustChannelAuthenticated
 		out.Source.Module = id.Module
-		if id.Instance != "" {
-			out.Source.Instance = id.Instance
-		}
+		out.Source.Instance = id.Instance
 	} else {
 		out.TrustLevel = TrustUnauthenticated
 	}
