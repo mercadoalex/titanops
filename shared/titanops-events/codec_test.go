@@ -37,7 +37,7 @@ func goldenEvents() map[string]Event {
 		Subject:  Subject{Namespace: "payments", ResourceKind: "Deployment", ResourceName: "api"},
 		Evidence: []Evidence{{Kind: "correlated_events", Summary: "3 events from 2 modules", Attributes: map[string]string{"count": "3", "modules": "earthworm.quack"}}},
 	}
-	return map[string]Event{"full": full, "minimal": minimal, "resource": resource}
+	return map[string]Event{"full": full, "minimal": minimal, "resource": resource, "incident": goldenIncident().ToEvent()}
 }
 
 func golden(t *testing.T, name string, got []byte) {
