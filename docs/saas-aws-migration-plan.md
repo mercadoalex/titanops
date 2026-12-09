@@ -24,7 +24,7 @@ Sizes are rough guesses for one or two engineers, to be replaced with real estim
 |---|---|
 | Accept or amend ADR 0003; answer its open decisions 1 to 3 | ADR status Accepted |
 | Set `INTEGRATION_SECRET_ENCRYPTION_KEY` in Vercel as the **interim** key, merge OllinAI PR #7, run the secret migration | Fix live. KMS replaces the key in Phase 2 |
-| Inventory what exists: AWS accounts and regions, Terraform state and where it lives, DynamoDB tables and sizes, Lambda functions, EventBridge rules, SQS queues, the IAM user whose keys Vercel holds, domains and DNS, Vercel project settings, every environment variable, every URL customers call (webhooks, collector) | A one-page inventory. Anything not found is listed as unknown |
+| Inventory what exists: AWS accounts and regions, OpenTofu or Terraform state and where it lives, DynamoDB tables and sizes, Lambda functions, EventBridge rules, SQS queues, the IAM user whose keys Vercel holds, domains and DNS, Vercel project settings, every environment variable, every URL customers call (webhooks, collector) | A one-page inventory. Anything not found is listed as unknown |
 | Budgets and alarms on the AWS account(s) | Spend cap and alert |
 | Start the license decision (ADR 0003, open decision 5) | Owner and date |
 | Freeze new technologies until the policy is accepted | Rule recorded |
@@ -36,9 +36,9 @@ Sizes are rough guesses for one or two engineers, to be replaced with real estim
 | Task | Notes |
 |---|---|
 | Account structure: production, staging, tooling, test clusters (for tier T3) | AWS Organizations |
-| Infrastructure as code in one repository layout, remote state with locking | Terraform (decided). Reuse `OllinAI-/infra/terraform` where it fits |
+| Infrastructure as code in one repository layout, remote state with locking | OpenTofu (decided). Reuse `OllinAI-/infra/terraform` where it fits, after checking that it runs unchanged. Modules follow the Cloud API contract in ADR 0003 |
 | Network: VPC across zones, private subnets, endpoints for AWS APIs | |
-| EKS Auto Mode cluster in staging, then production | Fall back to ECS Fargate if ADR open decision 1 says so |
+| EKS cluster with Karpenter and Cilium in staging, then production | Verify the Cilium-on-Auto-Mode question first (ADR decision 9). Fall back to ECS Fargate if ADR open decision 1 says so |
 | ECR, with image scanning and signing | |
 | Route 53 and ACM for the domains; CloudFront and WAF in front | |
 | GitHub Actions to AWS by OIDC; no static keys in CI. Delivery is push-based (`helm upgrade` by an assumed role) | Needs the shared `.github` repository for reusable workflows |
@@ -96,7 +96,7 @@ Each item is a **decision gate**, not a promise.
 | Risk | Mitigation |
 |---|---|
 | Migration delays the security fixes | Principle 1: ship PR #7 first |
-| Operating a cluster and a database is new load | Managed options (Auto Mode, Aurora), small footprint, runbooks, and the ECS fallback |
+| Operating a cluster and a database is new load | Managed options (Karpenter, Aurora), small footprint, runbooks, and the ECS fallback |
 | Latency or behavior differences from Vercel | Phase 2 comparison and weighted cutover |
 | Unknown infrastructure surfaces during inventory | Phase 0 exit criterion |
 | Cost surprises | Budgets in Phase 0, cost review at each exit |
@@ -111,4 +111,4 @@ disaster recovery, and the multi-cluster dashboard design. Each needs its own pl
 ## What has not been checked
 
 This plan was written from the repository contents. I have not seen the AWS accounts, the Vercel project
-settings, the Terraform state or any cost data. Phase 0 exists to replace those assumptions with facts.
+settings, the OpenTofu or Terraform state or any cost data. Phase 0 exists to replace those assumptions with facts.

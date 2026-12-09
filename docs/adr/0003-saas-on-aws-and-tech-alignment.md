@@ -43,17 +43,26 @@ Constraints that shape the options:
 Be portable where it is cheap, and AWS-native where operations value is high.
 
 - **Portable core:** containers, Kubernetes manifests (Helm), PostgreSQL, OpenTelemetry, OIDC, and infrastructure
-  as code in HCL (Terraform or OpenTofu).
+  as code in HCL (OpenTofu).
 - **AWS-native edges, behind a thin interface:** object storage (S3), queues (SQS, EventBridge), key
   management (KMS, Secrets Manager), DNS and certificates (Route 53, ACM), CDN and WAF (CloudFront, WAF).
   Business code talks to the interface, so a later Azure or Google adapter replaces one file, not the system.
 
-### 3. Compute: Amazon EKS with Auto Mode
+### 3. Compute: Amazon EKS (standard) with Karpenter and Cilium
 
 The control plane of the SaaS runs on Kubernetes. Reasons: we build Kubernetes software and need the skills
 anyway, the same Helm charts later deploy to AKS or GKE, we test our product on EKS already (tier T3 in
-ADR 0002), and we dogfood. EKS Auto Mode has AWS run the node layer, which removes most of the operating
-cost that made ECS look simpler.
+ADR 0002), and we dogfood.
+
+**Why standard EKS and not Auto Mode.** The owner wants Cilium as the CNI, for one network model and one
+NetworkPolicy and observability story across clouds (Azure's AKS offers Azure CNI powered by Cilium, and
+GKE's Dataplane V2 is Cilium-based). EKS Auto Mode manages pod networking itself, and its documentation says
+the VPC CNI configuration options do not apply
+([AWS docs](https://docs.aws.amazon.com/eks/latest/userguide/auto-networking.html)). I found no AWS statement that
+lets Cilium replace the networking layer in Auto Mode. **This needs to be verified against current AWS
+documentation or a test cluster before the cluster is built**; if Auto Mode does allow it, the choice reopens.
+On standard EKS, Cilium either replaces the VPC CNI or runs chained to it, and nodes come from managed node
+groups or Karpenter (Bottlerocket or Amazon Linux). The cost is that we patch and upgrade nodes ourselves.
 
 Condition: if the team that will operate it is one to three people and has no Kubernetes operations
 experience, use **ECS Fargate** first and move later. See the options below.
@@ -66,9 +75,9 @@ experience, use **ECS Fargate** first and move later. See the options below.
 | Web UI | **TypeScript + React** | **Decided** |
 | eBPF kernel programs | **C** | **Decided** |
 | Scripts and utilities | **Python and Bash** (never shipped as a service) | **Decided** |
-| Infrastructure as code | **Terraform** (HCL stays compatible with OpenTofu, so switching later is cheap) | **Decided** |
+| Infrastructure as code | **OpenTofu** (open-source fork of Terraform, same HCL). HashiCorp Terraform is no longer open source (BSL), and an open-source project that also sells a SaaS should not depend on it | **Decided** (confirm: the owner wrote "Terraform" and noted that it is no longer open source) |
 | CI/CD | **GitHub Actions** | **Decided** |
-| eBPF userspace agents | **Go or Rust.** Proposed rule: Go by default (cilium/ebpf with bpf2go), Rust by documented exception | **Open** (decision 8) |
+| eBPF userspace agents | **Go** (cilium/ebpf with bpf2go). Rust only by a documented exception | **Decided** |
 
 Rules that go with the decisions:
 
@@ -78,9 +87,9 @@ Rules that go with the decisions:
   migration plan.
 - Bash: `set -euo pipefail`, checked with ShellCheck, and moved to Python when it grows past a page.
   Python: pinned dependencies, run in CI with a linter.
-- Terraform: remote state with locking, modules per concern, `terraform fmt` and validation in CI. Note that
-  Terraform's license (BSL) restricts offering a competing product. Using it to deploy our own SaaS is fine.
-  If that ever matters, OpenTofu reads the same HCL.
+- OpenTofu: remote state with locking, modules per concern, `tofu fmt` and validation in CI. Providers
+  (AWS, Azure, Google) are the same ones Terraform uses. Existing HCL from `OllinAI-/infra/terraform` should run
+  unchanged, which Phase 0 checks.
 - GitHub Actions: actions pinned by commit SHA, OIDC to AWS (no stored keys), reusable workflows from the shared
   `.github` repository, least-privilege `permissions`. Tests that need a real kernel (tier T2) or a real cluster
   (T3) run on self-hosted or cloud-provisioned runners that the workflow creates through OIDC.
@@ -104,6 +113,27 @@ Rules that go with the decisions:
   `INTEGRATION_SECRET_ENCRYPTION_KEY` environment variable from OllinAI PR #7 once the migration lands.
 - Images in ECR, signed and scanned.
 
+## The "Cloud API" model
+
+The owner asked for a Cloud API model so a later move to another cloud is cheap. The term is ambiguous, so
+this ADR separates three layers and says what each one is.
+
+| Layer | What it is | Choice |
+|---|---|---|
+| **Provisioning** | The contract between our stack and a cloud: what a "cluster", "network", "database", "queue", "bucket", "key" and "identity" look like to us | **OpenTofu modules with a fixed interface.** One module per concept, with the same inputs and outputs, and one implementation per cloud (`modules/aws/*` now, `modules/azure/*` and `modules/gcp/*` only when needed). Environment code calls the contract, never a provider resource directly |
+| **Application** | What the Go services call at runtime | **Ports and adapters** for the few AWS-native services we use: a queue, a blob store, a key manager. Everything else is a standard protocol (Postgres wire, S3 API, OTLP, OIDC) or Kubernetes-native (cert-manager, external-dns, External Secrets Operator, Cilium) |
+| **Control plane** | A Kubernetes API for cloud resources (Crossplane, AWS Controllers for Kubernetes, Cluster API) | **Not now.** Revisit when we need per-tenant dynamic provisioning or customers want the platform deployed in their own cloud account (bring your own cloud) |
+
+Why not Crossplane now: it adds a control plane and provider maintenance that an OpenTofu contract does not
+need. Compositions turn groups of cloud resources into one custom API
+([Crossplane compared](https://controlplane.com/blog/post/modular-infrastructure-kubernetes-crossplane-kro)).
+That is valuable when resources are created on demand, which a first SaaS release does not do. AWS Controllers
+for Kubernetes is AWS-only, so it does not help portability. Cluster API manages cluster lifecycle across
+clouds and is worth a look for tier T3 test clusters, not for the SaaS control plane.
+
+In AWS terms the "Cloud API" is therefore not an AWS feature. It is the interface we define above, with AWS as
+the first implementation.
+
 ## Where the coupling to AWS actually is
 
 "Tied to AWS" needs to be concrete. Kubernetes workloads, Helm charts, Postgres, OpenTelemetry and the Go and
@@ -112,7 +142,7 @@ only when a customer asks (nothing is built for Azure or Google Cloud now).
 
 | Layer | AWS service | Equivalent elsewhere | Exit cost | How we limit it |
 |---|---|---|---|---|
-| Cluster | EKS, Auto Mode node classes | AKS, GKE | Low to medium: new Terraform module and node settings. Charts unchanged | Keep Auto Mode specifics in one module |
+| Cluster | EKS, Karpenter node pools | AKS, GKE | Low to medium: new OpenTofu module and node settings. Charts and the Cilium setup are unchanged | Keep node and Karpenter specifics in one module |
 | Workload identity | Pod Identity or IRSA | Azure and GKE workload identity | Low: same idea, different annotations and IaC | One identity module |
 | Ingress and DNS | ALB controller, ACM, Route 53 | Application Gateway or Front Door, Cloud Load Balancing | Low to medium: annotations and certificates differ | Prefer the Gateway API where it covers the case |
 | **Relational data** | **Aurora PostgreSQL** | Azure Database for PostgreSQL, Cloud SQL, AlloyDB | **Low:** standard SQL and drivers | Use only common Postgres features |
@@ -122,12 +152,12 @@ only when a customer asks (nothing is built for Azure or Google Cloud now).
 | Keys and secrets | KMS, Secrets Manager | Key Vault, Cloud KMS and Secret Manager | Low: envelope encryption is the same pattern | Key interface; External Secrets Operator for pod secrets |
 | Edge | CloudFront, WAF | Front Door, Cloud CDN and Armor | Medium, configuration only | Keep rules in IaC, not in code |
 | Observability | CloudWatch, managed Prometheus | Azure Monitor, Cloud Monitoring | Low if we emit OpenTelemetry and Prometheus formats | Do not call CloudWatch APIs from services |
-| IaC | Terraform AWS provider | Terraform Azure and Google providers | Medium: the HCL is rewritten per cloud, the structure is not | Module boundaries that follow the rows above |
+| IaC | OpenTofu AWS provider | OpenTofu Azure and Google providers | Medium: the HCL is rewritten per cloud, the structure is not | Module boundaries that follow the rows above |
 | CI trust | GitHub OIDC to AWS | GitHub OIDC to Azure and Google | Low | Role names and trust policies in one module |
 
 "Until there are adapters" therefore means: until someone writes the Azure or Google module and the three or four
 interface implementations (queue, storage, keys, and the data store for OllinAI). It is not a technical barrier,
-and for a team that already operates these services it is mostly Terraform work and one data-layer decision.
+and for a team that already operates these services it is mostly OpenTofu work and one data-layer decision.
 
 ## Options considered
 
@@ -143,7 +173,8 @@ and for a team that already operates these services it is mostly Terraform work 
 
 | Option | Pros | Cons |
 |---|---|---|
-| **EKS Auto Mode** (chosen) | Same Helm charts everywhere. Dogfooding. Portable to AKS and GKE. AWS manages nodes, scaling and patching | Kubernetes skills needed. Control plane fee. Auto Mode adds a per-node fee and gives up some tuning control |
+| **EKS standard + Karpenter + Cilium** (chosen) | Same Helm charts and the same CNI model everywhere. Dogfooding. Portable to AKS and GKE. Full control of the network layer | Kubernetes skills needed. We patch and upgrade nodes. Control plane fee |
+| **EKS Auto Mode** | AWS manages nodes, scaling and patching | Manages pod networking itself, so Cilium is not an obvious fit (verify). Per-node management fee. Less tuning control |
 | **ECS Fargate** (or ECS Express Mode) | Least operations. No cluster to upgrade | AWS-only deployment definitions. A later Azure or GCP move re-does the deployment layer |
 | **Lambda** (for example Next.js through OpenNext) | Scales to zero. Cheap at low volume | Cold starts, execution limits, harder local parity, AWS-only, awkward for long-lived connections |
 | **App Runner** | Simple | Closed to new customers since 2026-04-30. Out |
@@ -185,8 +216,7 @@ Good:
 - No long-lived cloud keys. Key management through KMS.
 
 Costs and risks:
-- We take on operations (a cluster, a database, upgrades, on-call). Mitigated by managed services (Auto Mode,
-  Aurora) and by keeping the first production footprint small.
+- We take on operations (a cluster, a database, upgrades, on-call). Mitigated by managed services (Karpenter, Aurora) and by keeping the first production footprint small.
 - The migration touches a service with open security fixes. It is sequenced after those fixes ship.
 - The database decision is the expensive one to reverse. It is gated and reversible until OllinAI's data moves.
 - The open-core plus SaaS model needs a **license decision** first. A permissive license lets cloud providers
@@ -194,12 +224,14 @@ Costs and risks:
 
 ## Open decisions
 
-1. **Team size and Kubernetes experience** of whoever operates the SaaS (EKS Auto Mode versus ECS Fargate).
+1. **Team size and Kubernetes experience** of whoever operates the SaaS (standard EKS versus ECS Fargate).
 2. **Database:** accept PostgreSQL as primary, and when to migrate OllinAI (the gate).
 3. **Authentication provider.**
-4. ~~GitOps tool and Terraform versus OpenTofu~~ **Decided:** Terraform and GitHub Actions, push-based delivery first.
+4. ~~GitOps tool, IaC and CI/CD~~ **Decided:** OpenTofu, GitHub Actions, push-based delivery first.
 5. **License** for the open-source parts.
 6. **Region(s)** and data-residency promises. OllinAI's design mentions cross-account residency. That is not
    audited here.
 7. **Whether the TypeScript exceptions** (eBeeControl, OllinAI backend) move to Go, and when.
-8. **eBPF userspace agents: Go or Rust.** Proposed rule: Go by default, Rust by documented exception. Tradeoffs: Go has one language with the platform, cilium/ebpf with bpf2go, client-go, and a lower hiring and review cost, but a garbage collector in a per-node agent. Rust (aya) has no GC, a smaller memory footprint and memory safety, but a second toolchain and a smaller Kubernetes library ecosystem. Existing Rust (Tlapix, OllinAI agent) stays.
+8. ~~eBPF userspace agents~~ **Decided:** Go. Rust by documented exception. Existing Rust (Tlapix, OllinAI agent) stays until a rewrite is justified.
+9. **Cilium on EKS:** confirm whether Auto Mode can host it, then replace-versus-chain on standard EKS.
+10. **Meaning of "Cloud API":** confirm that the three layers above match what the owner had in mind.
