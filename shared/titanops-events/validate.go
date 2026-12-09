@@ -108,6 +108,8 @@ var (
 		regexp.MustCompile(`(?i)\bbearer\s+[a-z0-9._~+/=-]{16,}`),
 		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}`),
+		// A JWT whose payload does not start with eyJ is still header.payload.signature.
+		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`),
 		regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|api[_-]?key)\s*[=:]\s*\S{4,}`),
 		// GitHub tokens: ghp_, gho_, ghu_, ghs_, ghr_ and fine-grained github_pat_.
 		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
@@ -124,24 +126,36 @@ var (
 	}
 
 	// Key words matched anywhere in the key with separators removed. They are
-	// unlikely to be part of a harmless name.
+	// unlikely to be part of a harmless name. The word "secretary" is removed from the
+	// key before this match (see secretKey); "secret_santa" is still rejected.
 	secretKeySubstrings = []string{
 		"password", "passwd", "secret", "credential", "privatekey", "apikey", "authorization",
 		"accesskey", "authtoken", "accesstoken", "apitoken", "refreshtoken", "bearertoken",
+		"sshkey", "jwt", "creds",
 	}
 	// Key words matched as a whole snake/kebab/dot/camel segment, so that token_count
 	// and tokens_per_second are accepted but api_token and auth are not.
 	secretKeySegments = map[string]bool{
 		"token": true, "tokens": true, "pwd": true, "auth": true, "cookie": true, "cookies": true,
-		"bearer": true, "passphrase": true,
+		"bearer": true, "passphrase": true, "cred": true,
 	}
-	// A segment after a secret segment that shows the key is a measurement or a
-	// status, not a credential (token_count, tokens_per_second, auth_failures).
+	// A segment after a secret segment that shows the key is a measurement, a status or an
+	// identifier of the credential, not the credential itself (token_count, tokens_per_second,
+	// auth_failures, token_id, tokens_used, token_budget). token_id and tokenid agree.
 	benignAfterSecret = map[string]bool{
 		"count": true, "counts": true, "total": true, "limit": true, "max": true, "min": true,
 		"per": true, "rate": true, "size": true, "length": true, "len": true, "usage": true,
 		"ttl": true, "age": true, "failures": true, "failure": true, "errors": true, "error": true,
 		"attempts": true, "status": true, "result": true, "type": true, "method": true,
+		"used": true, "budget": true, "in": true, "out": true, "id": true, "expiry": true,
+		"expires": true, "expiration": true, "valid": true, "denied": true, "user": true,
+	}
+	// A word before token or tokens that makes it an LLM usage counter (prompt_tokens,
+	// completion_tokens, input_tokens, output_tokens, total_tokens). Only token and tokens
+	// use this list, so api_token, auth_token and access_token are still rejected.
+	benignBeforeToken = map[string]bool{
+		"prompt": true, "completion": true, "input": true, "output": true, "total": true,
+		"cached": true, "reasoning": true, "max": true, "num": true,
 	}
 	// "key" alone is a credential only bare or after one of these words.
 	keyPrefixes = map[string]bool{
@@ -213,12 +227,96 @@ func stripFormat(s string) string {
 	}, s)
 }
 
+// looksLikeSecret screens a value for credentials. Validate runs it on every free text
+// value of every event, so it must stay cheap on ordinary text. Each pattern is guarded
+// by a literal that any match must contain, found with strings.Contains or IndexByte, and
+// the regular expression runs only when the guard passes. Input with U+017F or U+212A
+// takes the unguarded path, because (?i) matches them as s and k, which the lower-cased
+// guards would miss. No other non-ASCII rune folds to an ASCII letter. Both paths accept
+// and reject the same values (see TestSecretGuardsMatchRegexps).
 func looksLikeSecret(s string) bool {
 	s = stripFormat(s)
+	if strings.ContainsAny(s, "\u017f\u212a") {
+		return matchSecretPatterns(s)
+	}
+	return matchSecretGuarded(s)
+}
+
+// matchSecretPatterns runs every pattern, without guards.
+func matchSecretPatterns(s string) bool {
 	for _, re := range secretValue {
 		if re.MatchString(s) {
 			return true
 		}
+	}
+	return false
+}
+
+// Indexes into secretValue. Keep the order in sync with that list.
+const (
+	spPrivateKey = iota
+	spBearer
+	spAKIA
+	spJWT2
+	spJWT3
+	spKeyword
+	spGitHub
+	spGitHubPAT
+	spSlack
+	spGitLab
+	spSK
+	spURL
+	spAuthorization
+	spPwdIs
+	spCount
+)
+
+func matchSecretGuarded(s string) bool {
+	if len(secretValue) != spCount {
+		return matchSecretPatterns(s)
+	}
+	run := func(i int) bool { return secretValue[i].MatchString(s) }
+	hasEq := strings.IndexAny(s, "=:") >= 0
+	hasUnderscore := strings.IndexByte(s, '_') >= 0
+	hasDash := strings.IndexByte(s, '-') >= 0
+	hasDot := strings.IndexByte(s, '.') >= 0
+
+	switch {
+	case hasDash && strings.Contains(s, "-----BEGIN ") && run(spPrivateKey):
+		return true
+	case hasDash && strings.Contains(s, "sk-") && run(spSK):
+		return true
+	case hasDash && strings.Contains(s, "glpat-") && run(spGitLab):
+		return true
+	case hasDash && strings.Contains(s, "xox") && run(spSlack):
+		return true
+	case hasDot && strings.Contains(s, "eyJ") && (run(spJWT2) || run(spJWT3)):
+		return true
+	case strings.Contains(s, "AKIA") && run(spAKIA):
+		return true
+	case hasUnderscore && strings.Contains(s, "gh") && run(spGitHub):
+		return true
+	case hasUnderscore && strings.Contains(s, "github_pat_") && run(spGitHubPAT):
+		return true
+	case strings.Contains(s, "://") && strings.IndexByte(s, '@') >= 0 && run(spURL):
+		return true
+	}
+	// The rest are case-insensitive keyword patterns. "bearer" needs a b, "pwd is" a p,
+	// and the others need = or :.
+	if !hasEq && !strings.ContainsAny(s, "BbPp") {
+		return false
+	}
+	l := strings.ToLower(s)
+	switch {
+	case strings.Contains(l, "bearer") && run(spBearer):
+		return true
+	case hasEq && (strings.Contains(l, "pwd") || strings.Contains(l, "passw") || strings.Contains(l, "secret") ||
+		strings.Contains(l, "token") || strings.Contains(l, "api")) && run(spKeyword):
+		return true
+	case hasEq && strings.Contains(l, "authorization") && run(spAuthorization):
+		return true
+	case strings.Contains(l, "pwd") && run(spPwdIs):
+		return true
 	}
 	return false
 }
@@ -251,10 +349,23 @@ func keySegments(k string) []string {
 }
 
 // secretKey reports whether a key name suggests a credential. It is a best-effort
-// screen on whole segments, not substrings, to avoid rejecting token_count.
+// screen. Rules, in order:
+//
+//   - Reject if the key, with separators removed, contains a strong word (password,
+//     secret, credential, apikey, authtoken, sshkey, jwt, creds, and so on). "secretary"
+//     is not a credential and is accepted; "secret_santa" is rejected.
+//   - Reject if a segment is token, tokens, pwd, auth, cookie, bearer, passphrase or cred,
+//     unless the next segment says it is a measurement or status (count, used, budget, id,
+//     expiry, ...) or, for token and tokens, the previous one says it is an LLM usage
+//     counter (prompt, completion, input, output, total, ...).
+//   - Reject "key" when bare or after api, private, secret, access, ssh and similar words.
+//
+// It matches whole segments for the weak words, to avoid rejecting token_count.
 func secretKey(k string) bool {
 	segs := keySegments(k)
 	joined := strings.Join(segs, "")
+	// "secretary" and "secretariat" are ordinary words, not credentials.
+	joined = strings.NewReplacer("secretariat", "", "secretary", "", "secretaries", "").Replace(joined)
 	for _, w := range secretKeySubstrings {
 		if strings.Contains(joined, w) {
 			return true
@@ -266,6 +377,9 @@ func secretKey(k string) bool {
 			next = segs[i+1]
 		}
 		if secretKeySegments[s] && !benignAfterSecret[next] {
+			if (s == "token" || s == "tokens") && i > 0 && benignBeforeToken[segs[i-1]] {
+				continue
+			}
 			return true
 		}
 		if s == "key" && (len(segs) == 1 || (i > 0 && keyPrefixes[segs[i-1]])) {
@@ -273,6 +387,26 @@ func secretKey(k string) bool {
 		}
 	}
 	return false
+}
+
+// ValidateWire is Validate plus the rules for an event that arrived from outside the core.
+// It also rejects trust_level "internal", which only code inside the core may set on events
+// it built. Ingest code must call ApplyIdentity and then CheckWire (or ValidateWire), never
+// plain Validate: Validate alone accepts a wire "internal" claim.
+func ValidateWire(e Event, opts Options) []Violation {
+	vs := Validate(e, opts)
+	if e.TrustLevel == TrustInternal {
+		vs = append(vs, Violation{Field: "trust_level", Code: CodeUnknownValue, Message: "internal is not allowed for an event received from outside the core"})
+	}
+	return vs
+}
+
+// CheckWire runs ValidateWire and returns a *ValidationError, or nil if the event is acceptable.
+func CheckWire(e Event, opts Options) error {
+	if v := ValidateWire(e, opts); len(v) > 0 {
+		return &ValidationError{Violations: v}
+	}
+	return nil
 }
 
 // Validate checks an event that may come from outside the core. It returns every

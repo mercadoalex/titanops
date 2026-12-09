@@ -103,6 +103,10 @@ jobs:
       - name: Lint the schema and check generated code
         run: scripts/gen-events.sh --check
 
-      - name: Check for breaking schema changes against main
-        # Skips while main lacks the v1 contract (the PR that introduced it); enforced after.
+      - name: Check for breaking schema changes
+        # PRs compare with origin/main. On a push to main the script compares with the
+        # commit before the push. It skips only for the implicit baseline while that
+        # baseline lacks the v1 contract; an explicit EVENTS_BREAKING_BASELINE fails closed.
+        env:
+          EVENTS_BREAKING_PUSH_BEFORE: ${{ github.event.before }}
         run: scripts/check-events-breaking.sh

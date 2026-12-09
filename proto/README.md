@@ -29,10 +29,11 @@ Breaking changes against `main`:
 scripts/check-events-breaking.sh          # buf breaking vs origin/main (or main), only once main has the v1 contract
 ```
 
-The script skips (and says so) while the baseline branch does not contain the `schema_version` field, because the PR
-that introduced this contract replaced an unreleased draft in place. After that PR merges, every change is compared
-with `main` and a removed or renumbered field fails CI. When v0.1.0 is tagged, switch the baseline to the tag with
-`EVENTS_BREAKING_BASELINE=refs/tags/<tag>`.
+Baseline: `EVENTS_BREAKING_BASELINE` if set (for example `refs/tags/<tag>` once v0.1.0 is tagged), else `origin/main`.
+On a push to `main` that would compare `main` with itself, so the script uses the commit before the push
+(`EVENTS_BREAKING_PUSH_BEFORE`, which CI sets from `github.event.before`, else `HEAD^1`). An explicit baseline that is
+missing or lacks the v1 contract **fails** the script. Only the implicit baseline is skipped, with a warning, when it
+lacks the `schema_version` field (the PR that introduced this contract replaced an unreleased draft in place).
 
 `--check` runs in CI (`events-codegen` job in `.github/workflows/ci.yml`). The `protoc-gen-go` version must match
 `google.golang.org/protobuf` in `shared/titanops-events/go.mod`.
