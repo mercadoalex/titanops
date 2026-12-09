@@ -96,6 +96,27 @@ gateway:
   auth:
     existingSecret: ""
     secretKey: tokens.json
+  # TLS on the gateway listener (minimum TLS 1.2). Set existingSecret to a kubernetes.io/tls
+  # Secret (tls.crt, tls.key), for example one issued by cert-manager. Restart the pods to
+  # pick up a renewed certificate. Without it the gateway serves plain HTTP and logs a
+  # warning, unless behindTlsProxy is true (TLS ends at an ingress or mesh in front of it).
+  tls:
+    existingSecret: ""
+    minVersion: "1.2"   # "1.2" or "1.3"
+    # Optional mTLS: key in the same Secret holding a CA bundle for client certificates.
+    clientCAKey: ""
+    behindTlsProxy: false
+  # Rate limits (token bucket). 0 disables a limit. Memory is bounded by maxKeys per limiter.
+  rateLimit:
+    ipRps: 20
+    ipBurst: 40
+    identityRps: 10
+    identityBurst: 20
+    failPerMin: 5       # failed authentication attempts per client IP
+    failBurst: 5
+    maxKeys: 10000
+    # CIDRs of proxies whose X-Forwarded-For is trusted. Empty: the header is ignored.
+    trustedProxies: []
   image:
     repository: titanops/gateway
     tag: "0.1.0"
