@@ -1,6 +1,7 @@
 # TitanOps a 35,000 pies
 
 Documento para alinear estrategia y preparar el pitch a inversionistas. Está escrito en español.
+Versión en inglés: [pitch-35000-feet.md](pitch-35000-feet.md). Mantener las dos sincronizadas.
 Las etiquetas de estado siguen [STATUS.md](STATUS.md): 🟢 Medido · 🟡 Construido · ⚪ Planeado.
 Todo lo que sea hipótesis de mercado o de negocio está marcado como **Hipótesis**. Nada de eso está validado todavía.
 
@@ -20,6 +21,12 @@ Tres pilares:
 | **1. Señales que nadie más ve** | eBPF y datos de cambio dan causas con evidencia, no solo correlación estadística | 🟡 La mayoría de los sensores existen como código; 🟢 solo el scheduler de Quack tiene una medición (reportada por el autor) |
 | **2. Acción segura** | Observar por defecto, aprobar antes de actuar, auditar todo, "omitido" nunca se reporta como éxito | 🟡 Guardas y modo observe/enforce construidos en titanops y eBeeControl; el ejecutor autónomo real sigue ⚪ |
 | **3. Neutral y local** | Se monta sobre Dynatrace, Datadog, Splunk, Prometheus u otros; los datos se quedan en el clúster | 🟡 Interfaces y exportadores construidos; ⚪ ninguno probado contra un proveedor real |
+
+### Alcance: Kubernetes
+
+TitanOps es **solo para Kubernetes**. Se construye, se prueba y se da soporte únicamente para clústeres de
+Kubernetes, y esa es la especialidad. Otros entornos (VMs sueltas, ECS, Nomad, serverless) quedan fuera.
+El detalle, la matriz de soporte y las decisiones abiertas están en [ADR 0002](adr/0002-kubernetes-scope.md) (propuesto).
 
 ---
 
@@ -185,7 +192,7 @@ Un pitch con cinco módulos suena disperso. Los inversionistas preguntarán por 
 
 **Recomendación:** presentar la plataforma como visión y llevar **A** como cuña, con **B** como segundo producto. Razón: A es donde la diferencia con el mercado es más fácil de demostrar y de medir (cero ruido, acción segura). C se usa como contexto que enriquece A, no como cabeza de lista.
 
-Esto es una recomendación para decidir juntos, no una conclusión validada. Hay que contrastarla con entrevistas a clientes antes de comprometerse.
+Esto es una recomendación para decidir juntos, no una conclusión validada. Hay que contrastarla con entrevistas a clientes antes de comprometerse. **Decisión (2026-12-08): el dueño del proyecto eligió A.** El plan está en el repositorio de eBeeControl (`docs/WEDGE-E2E.md`).
 
 ---
 
@@ -268,4 +275,4 @@ La posición de TitanOps es el **objetivo**, no el estado actual: hoy el ejecuto
 
 ## Fuentes en este repositorio
 
-[STATUS.md](STATUS.md) · [portfolio-review-2026-12.md](portfolio-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)
+[STATUS.md](STATUS.md) · [portfolio-review-2026-12.md](portfolio-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [adr/0002-kubernetes-scope.md](adr/0002-kubernetes-scope.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)
