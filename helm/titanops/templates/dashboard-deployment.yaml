@@ -17,6 +17,7 @@ spec:
         {{- include "titanops.componentLabels" (dict "component" "dashboard" "context" .) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "titanops.serviceAccountName" . }}
+      automountServiceAccountToken: false
       containers:
         - name: dashboard
           image: "{{ .Values.dashboard.image.repository }}:{{ .Values.dashboard.image.tag }}"

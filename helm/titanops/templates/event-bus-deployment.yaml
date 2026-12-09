@@ -17,6 +17,7 @@ spec:
         {{- include "titanops.componentLabels" (dict "component" "event-bus" "context" .) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "titanops.serviceAccountName" . }}
+      automountServiceAccountToken: false
       containers:
         - name: nats
           image: "{{ .Values.eventBus.image.repository }}:{{ .Values.eventBus.image.tag }}"

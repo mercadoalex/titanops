@@ -20,6 +20,7 @@ spec:
         {{- include "titanops.componentLabels" (dict "component" "change-intelligence" "context" .) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "titanops.serviceAccountName" . }}
+      automountServiceAccountToken: false
       containers:
         - name: ollinai-adapter
           image: "{{ .Values.ollinai.image.repository }}:{{ .Values.ollinai.image.tag }}"

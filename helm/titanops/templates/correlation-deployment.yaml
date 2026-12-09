@@ -17,6 +17,7 @@ spec:
         {{- include "titanops.componentLabels" (dict "component" "correlation" "context" .) | nindent 8 }}
     spec:
       serviceAccountName: {{ include "titanops.serviceAccountName" . }}
+      automountServiceAccountToken: false
       containers:
         - name: correlation-engine
           image: "{{ .Values.correlation.image.repository }}:{{ .Values.correlation.image.tag }}"
