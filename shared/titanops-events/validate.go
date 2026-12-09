@@ -227,12 +227,96 @@ func stripFormat(s string) string {
 	}, s)
 }
 
+// looksLikeSecret screens a value for credentials. Validate runs it on every free text
+// value of every event, so it must stay cheap on ordinary text. Each pattern is guarded
+// by a literal that any match must contain, found with strings.Contains or IndexByte, and
+// the regular expression runs only when the guard passes. Input with U+017F or U+212A
+// takes the unguarded path, because (?i) matches them as s and k, which the lower-cased
+// guards would miss. No other non-ASCII rune folds to an ASCII letter. Both paths accept
+// and reject the same values (see TestSecretGuardsMatchRegexps).
 func looksLikeSecret(s string) bool {
 	s = stripFormat(s)
+	if strings.ContainsAny(s, "\u017f\u212a") {
+		return matchSecretPatterns(s)
+	}
+	return matchSecretGuarded(s)
+}
+
+// matchSecretPatterns runs every pattern, without guards.
+func matchSecretPatterns(s string) bool {
 	for _, re := range secretValue {
 		if re.MatchString(s) {
 			return true
 		}
+	}
+	return false
+}
+
+// Indexes into secretValue. Keep the order in sync with that list.
+const (
+	spPrivateKey = iota
+	spBearer
+	spAKIA
+	spJWT2
+	spJWT3
+	spKeyword
+	spGitHub
+	spGitHubPAT
+	spSlack
+	spGitLab
+	spSK
+	spURL
+	spAuthorization
+	spPwdIs
+	spCount
+)
+
+func matchSecretGuarded(s string) bool {
+	if len(secretValue) != spCount {
+		return matchSecretPatterns(s)
+	}
+	run := func(i int) bool { return secretValue[i].MatchString(s) }
+	hasEq := strings.IndexAny(s, "=:") >= 0
+	hasUnderscore := strings.IndexByte(s, '_') >= 0
+	hasDash := strings.IndexByte(s, '-') >= 0
+	hasDot := strings.IndexByte(s, '.') >= 0
+
+	switch {
+	case hasDash && strings.Contains(s, "-----BEGIN ") && run(spPrivateKey):
+		return true
+	case hasDash && strings.Contains(s, "sk-") && run(spSK):
+		return true
+	case hasDash && strings.Contains(s, "glpat-") && run(spGitLab):
+		return true
+	case hasDash && strings.Contains(s, "xox") && run(spSlack):
+		return true
+	case hasDot && strings.Contains(s, "eyJ") && (run(spJWT2) || run(spJWT3)):
+		return true
+	case strings.Contains(s, "AKIA") && run(spAKIA):
+		return true
+	case hasUnderscore && strings.Contains(s, "gh") && run(spGitHub):
+		return true
+	case hasUnderscore && strings.Contains(s, "github_pat_") && run(spGitHubPAT):
+		return true
+	case strings.Contains(s, "://") && strings.IndexByte(s, '@') >= 0 && run(spURL):
+		return true
+	}
+	// The rest are case-insensitive keyword patterns. "bearer" needs a b, "pwd is" a p,
+	// and the others need = or :.
+	if !hasEq && !strings.ContainsAny(s, "BbPp") {
+		return false
+	}
+	l := strings.ToLower(s)
+	switch {
+	case strings.Contains(l, "bearer") && run(spBearer):
+		return true
+	case hasEq && (strings.Contains(l, "pwd") || strings.Contains(l, "passw") || strings.Contains(l, "secret") ||
+		strings.Contains(l, "token") || strings.Contains(l, "api")) && run(spKeyword):
+		return true
+	case hasEq && strings.Contains(l, "authorization") && run(spAuthorization):
+		return true
+	case strings.Contains(l, "pwd") && run(spPwdIs):
+		return true
 	}
 	return false
 }

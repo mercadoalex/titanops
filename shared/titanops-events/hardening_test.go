@@ -470,7 +470,7 @@ func nearLimitEvent(t *testing.T, ch string) Event {
 	for i := 0; i < MaxEvidence; i++ {
 		for j := 0; j < MaxAttributes; j++ {
 			e.Evidence[i].Attributes["a"+strings.Repeat("b", j)] = strings.Repeat(ch, MaxAttributeValueLen/len(ch))
-			if len(Validate(e, opts())) != 0 {
+			if encodedSize(e) > MaxEncodedSize {
 				delete(e.Evidence[i].Attributes, "a"+strings.Repeat("b", j))
 				return e
 			}
