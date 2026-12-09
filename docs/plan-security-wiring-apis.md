@@ -1,0 +1,215 @@
+# Plan: seguridad, cableado y APIs
+
+Fecha: 2026-12-08. Está en español. Estado: **propuesta**. Parte de la [revisión de arquitectura](architecture-review-2026-12.md)
+y de las decisiones del dueño del proyecto:
+
+- Hay que cablear la plataforma y arreglar las APIs.
+- El contrato de eventos va **antes** del cableado.
+- Reemplazar el ClusterRole compartido por roles mínimos (hecho en PR #26).
+- Controles de granularidad fina en todos los componentes.
+- Licencia Apache 2.0. IaC con OpenTofu.
+- **No se sale a producción sin estar cubiertos.** Si hace falta refactorizar o construir funciones nuevas, se planea.
+
+Tamaños: S = días, M = 1 a 3 semanas, L = más de un mes. Son estimaciones sin validar.
+
+---
+
+## 1. Puerta de producción
+
+Nada se considera "producción" hasta que cumpla **todo** esto. Es una lista de verificación, no un deseo.
+
+| # | Requisito | Hoy |
+|---|---|---|
+| G1 | Todo endpoint (HTTP, WebSocket, gRPC) autentica, o está documentado como público y sin datos | Falla: earthworm, tlapix, quack `/decisions`, NATS y gRPC del chart |
+| G2 | Autorización por rol y por acción, con mínimos privilegios | Parcial: gateway tiene `viewer` y `operator` |
+| G3 | TLS en todo tráfico que lleve credenciales o datos operativos | Falla: gateway en HTTP plano |
+| G4 | RBAC de Kubernetes mínimo, verificado en CI | **Hecho en titanops** (PR #26). Falta en quack, earthworm |
+| G5 | Ningún contenedor privilegiado sin una justificación escrita y las capacidades mínimas | Falla: quack (`privileged`, `hostPID`, `hostNetwork`) |
+| G6 | Imágenes fijadas por digest, no `:latest`, sin root salvo justificación | Falla: quack, earthworm, tlapix demo |
+| G7 | Secretos fuera de `values.yaml` y de variables en texto plano | Falla: `authToken`, `hecToken`, `apiToken` en values |
+| G8 | Auditoría **durable y a prueba de manipulación** | Falla: en memoria |
+| G9 | Valores seguros por defecto: observar, no actuar | Cumple en ebeecontrol y chart. Falta quack y earthworm |
+| G10 | Aprobación humana (L3) antes de toda acción que cambie la carga del cliente | Falla: no existe |
+| G11 | Reversa (`undo`) de toda acción ejecutada | Falla: no existe |
+| G12 | Límites de tasa, de tamaño de cuerpo y de memoria en toda entrada | Falla: en la mayoría |
+| G13 | Modelo de amenazas escrito, con revisión | Falla: no existe |
+| G14 | Cadena de suministro: acciones fijadas por SHA, SBOM, firma de imágenes, escaneo de vulnerabilidades y de secretos | Falla: solo el operador fija acciones |
+| G15 | `LICENSE`, `SECURITY.md` y un canal para reportar vulnerabilidades en cada repo | Falla: faltan `LICENSE` en titanops, tlapix, earthworm |
+| G16 | Un recorrido de punta a punta en un clúster real, con controles negativos | Falla: no existe |
+| G17 | Revisión de seguridad independiente antes de la primera versión estable | Pendiente |
+| G18 | Plan de respuesta a incidentes y de rotación de credenciales | Pendiente |
+
+---
+
+## 2. Frentes de trabajo
+
+### F1. Seguridad inmediata (P0)
+
+Cada punto es un PR pequeño con su prueba, por repo. Se agrupan por riesgo, no por repo.
+
+| Id | Tarea | Repo | Criterio de aceptación | Tamaño |
+|---|---|---|---|---|
+| F1.1 | ClusterRole mínimo y comprobación en CI | titanops | **Hecho:** PR #26 | S |
+| F1.2 | Fusionar OllinAI #7 y poner la clave de cifrado | OllinAI- | Colector exige firma, tenant sale de la integración, secretos cifrados | S |
+| F1.3 | Proteger o desactivar las rutas stub (ver sección 4) | OllinAI- | Ninguna ruta devuelve datos inventados ni acepta llamadas sin sesión y tenant | S |
+| F1.4 | Quitar la llave IAM de la salida de Terraform, un rol por Lambda | OllinAI- | `terraform output` no contiene secretos. Roles con mínimos verbos y sin `Scan` general | M |
+| F1.5 | Earthworm: token en `/api/heartbeat`, `/api/ebpf/events` y WebSocket, `CheckOrigin` con lista de orígenes | earthworm | Sin token válido: 401. Origen no listado: rechazado. Prueba que un latido falso no llega a la detección | M |
+| F1.6 | Quack: manejador `/health`, token en `/decisions`, `MCPAuthRequired` en `true` por defecto, imagen fijada por digest | quack | El probe responde. Sin token: 401. Despliegue sin `:latest` | S |
+| F1.7 | Quack: reducir privilegios a las capacidades necesarias (probar si sched_ext lo permite sin `privileged`) | quack | Lista de capacidades justificada, o una nota explicando por qué no se puede. Se prueba en un nodo con kernel 6.12 | M |
+| F1.8 | Tlapix: autenticación del panel web y de `/metrics`, Ingress apagado por defecto | tlapix | Sin token: 401. Prueba de chart que Ingress está desactivado | S |
+| F1.9 | Gateway de titanops: TLS (o aviso explícito de que debe ir tras TLS), registro de fallos de autenticación, límite de tasa | titanops | Intentos fallidos aparecen en el log con IP e identidad. Límite por identidad | M |
+| F1.10 | `LICENSE` Apache 2.0, `NOTICE`, `SECURITY.md` en cada repo | todos | Los repos que hoy dicen MIT se alinean. **Ver pregunta de licencia en la sección 6** | S |
+| F1.11 | Modelo de amenazas inicial (STRIDE por frontera) | titanops | Documento con las 6 fronteras y sus controles | M |
+| F1.12 | CI: acciones fijadas por SHA, `govulncheck`/`cargo audit`/`npm audit` que bloquean, escaneo de secretos, SBOM | todos | Un job falla ante una vulnerabilidad alta | M |
+
+### F2. Contrato de eventos y APIs (P1, antes del cableado)
+
+**Módulo `titanops-events`:** tipos de dominio y esquema, sin E/S. `titanops-export` pasa a ser un adaptador que lo importa.
+
+Decisiones concretas del contrato (para revisar):
+
+| Tema | Propuesta | Por qué |
+|---|---|---|
+| Fuente de verdad | `proto/` con código generado (buf) en Go y TypeScript. El dashboard deja de copiar tipos a mano | Hoy hay cuatro definiciones |
+| Envoltorio | CloudEvents 1.0, tipo `io.titanops.event.v1` (ya implementado en el webhook, PR #19) | ADR 0001 |
+| Severidad | Cinco niveles: `informational`, `low`, `medium`, `high`, `critical`, más `unspecified`. Un solo mapa. Tlapix y los demás convierten en su borde | Hoy: 0-3, 0-5 y cadenas libres |
+| Módulo | Cadena validada contra un registro, no un enum cerrado | El enum no incluye OllinAI y cada módulo nuevo exigiría regenerar |
+| Confianza | `double`, 0 a 100, en todas partes | Hoy: `double`, `int` y `float64` |
+| ID de evento e incidente | UUID v7 (ordenable por tiempo, sin colisiones) | Hoy `inc-<UnixNano>` puede chocar |
+| Identidad del emisor | El campo `module` lo fija el núcleo según la identidad autenticada del canal. El emisor no lo puede elegir | Hoy un módulo puede suplantar a otro |
+| Versionado | `…v1` en el tipo. Cambio incompatible = `…v2` en paralelo | Compatibilidad |
+| Pruebas | Archivos dorados por tipo de evento y una prueba de compatibilidad hacia atrás | |
+
+**Estándar de API** (aplica a gateway y a toda API nueva):
+
+| Tema | Regla |
+|---|---|
+| Versión | `/v1/...` |
+| Especificación | OpenAPI como fuente. Cliente TypeScript generado para el dashboard |
+| Errores | `application/problem+json` (RFC 9457), con `type`, `title`, `status`, `detail` |
+| Códigos | 400 validación, 401 sin identidad, 403 sin permiso, 404 no existe, 409 conflicto de estado, 422 semántica, 429 límite |
+| Paginación | Cursor, tamaño máximo fijo |
+| Idempotencia | `Idempotency-Key` en toda operación que cambia estado |
+| Entrada | Límite de cuerpo, `DisallowUnknownFields`, formatos de ids validados |
+| Salud | `/livez` y `/readyz`, sin autenticación y sin datos. Una sola ruta de salud de módulos, con datos reales |
+| Límites | Por identidad, con `Retry-After` |
+| Auditoría | Toda escritura registra identidad, acción y resultado |
+
+Tareas:
+
+| Id | Tarea | Tamaño |
+|---|---|---|
+| F2.1 | Crear `titanops-events`, esquema proto y generación | M |
+| F2.2 | Migrar `export.Event`, correlación y gateway a los tipos del dominio (con conversores de borde) | M |
+| F2.3 | Convertir la salida de cada módulo al evento neutral (tlapix, quack, earthworm, operador) | M |
+| F2.4 | Gateway `/v1` con el estándar y OpenAPI. Cliente generado en el dashboard | M |
+| F2.5 | Reparar el contrato con OllinAI: endpoints reales y autenticación por API key en OllinAI, adaptador de titanops alineado | M |
+
+### F3. Cableado (P2)
+
+Objetivo: un evento entra por una punta y sale por la otra, sin partes simuladas. Se prueba con una prueba de punta a punta en Go.
+
+| Id | Tarea | Aceptación | Tamaño |
+|---|---|---|---|
+| F3.1 | El emisor del kernel alimenta `engine.Ingest` | Un evento de módulo produce un incidente | S |
+| F3.2 | El gateway lee de un puerto de almacenamiento que implementa el motor (se acaban los stores vacíos y las "salud" inventadas) | `/v1/incidents` muestra el incidente de F3.1 | M |
+| F3.3 | Salud real de módulos desde el kernel | `/v1/modules/health` refleja un módulo detenido | S |
+| F3.4 | `/readyz`, variables de entorno que coinciden con el chart, y se eliminan los Deployments de correlación y NATS (ADR 0004) | `helm template` + arranque del binario con esos valores pasa los probes | S |
+| F3.5 | Backends de exportación reales en `main.go` (los de PR #18/#19) con configuración y secretos por referencia | El receptor de prueba verifica la firma CloudEvents | M |
+| F3.6 | PostgreSQL: incidentes, acciones, aprobaciones, auditoría. Migraciones | Reiniciar el pod no pierde datos. Dos réplicas lo comparten (o una sola activa con elección de líder) | L |
+| F3.7 | Auditoría encadenada por hash y exportable | La verificación detecta una fila alterada | M |
+| F3.8 | Canal de agentes hacia el núcleo (gRPC con mTLS y el campo `module` fijado por identidad) | Un agente falso sin certificado es rechazado | L |
+| F3.9 | Correcciones del kernel: candados, límites de goroutines con `recover`, suscripciones que se liberan, reinicio de módulos fallidos | Pruebas con `-race` y de inyección de pánico | M |
+| F3.10 | **Prueba de punta a punta:** evento falso de módulo → incidente → API → aprobación → ejecutor de prueba → evento firmado recibido → auditoría verificada | Pasa en CI | M |
+
+### F4. Aprobación y reversa (L3), nuevas funciones
+
+Hace falta construir esto para cumplir G10 y G11. No existe hoy.
+
+| Id | Qué | Tamaño |
+|---|---|---|
+| F4.1 | Máquina de estados de acciones: `proposed` → `approved` / `rejected` / `expired` → `executing` → `succeeded` / `skipped` / `failed` → `reverted`. Transiciones validadas, cada una auditada con identidad | M |
+| F4.2 | Aprobación con identidad real, caducidad (por ejemplo 15 minutos sin aprobar = `expired`, no se ejecuta) y notificación por webhook firmado | M |
+| F4.3 | Vista previa del radio de impacto en la propuesta (qué pod, qué namespace, qué se corta) | S |
+| F4.4 | `undo` por acción: quitar la NetworkPolicy y la etiqueta. Probado | M |
+| F4.5 | Primer actuador (aislamiento de pod) con su propio ServiceAccount y Role por namespace, que vuelve a comprobar la guarda | M |
+| F4.6 | Una sola implementación de guarda compartida (hoy son tres) | M |
+
+### F5. Cuña de eBeeControl, ajustada
+
+Cambios respecto a `WEDGE-E2E.md` (ebeecontrol, PR #3 ya fusionado). **Aún no editado**, esperan tu confirmación:
+
+- **M2** deja de ser "montar el señuelo con código propio" y pasa a **aplicar una `DeceptionPolicy` de Koney** (ver sección 3).
+- **M5** (aprobación) se alinea con F4.1 a F4.4.
+- **M7** (evento firmado) usa el contrato de F2.
+- Se agrega un control negativo: un acceso legítimo y esperado al señuelo (por ejemplo un respaldo) no debe aislar el pod sin aprobación.
+
+---
+
+## 3. Orden y dependencias
+
+```
+F1 seguridad inmediata  ─┬─> (siempre en paralelo, no espera a nadie)
+F2 contrato y APIs      ──> F3 cableado ──> F4 aprobación y reversa ──> F5 cuña medida ──> G16
+                                  └────────> G8 auditoría durable (F3.6, F3.7)
+```
+
+| Hito | Contiene | Se puede decir |
+|---|---|---|
+| H1 | F1 completo, F2.1, F2.2 | Sin exposiciones conocidas abiertas. Eventos con un solo esquema |
+| H2 | F2 completo, F3.1 a F3.5 | La plataforma muestra datos reales. Las APIs cumplen el estándar |
+| H3 | F3.6 a F3.10, F4.1 a F4.4 | Estado durable, aprobación y reversa. Prueba de punta a punta en Go |
+| H4 | F4.5, F4.6, F5 | La cuña corre en un clúster real con controles negativos |
+| H5 | G13, G14, G17, G18 | Puerta de producción cumplida |
+
+Hasta H4 el producto se describe como **prototipo**. Hasta H5 no se ofrece como producción.
+
+---
+
+## 4. Rutas stub de OllinAI: qué son y qué hacer
+
+Son cinco rutas en `main` que **parecen funciones pero no lo son**:
+
+| Ruta | Qué hace hoy | Riesgo |
+|---|---|---|
+| `POST /api/gates/deploy` | Calcula un veredicto con puntuaciones que **manda quien llama**. No usa sesión ni tenant | Cualquier usuario puede obtener un "proceed". Si un pipeline lo trata como compuerta, es una compuerta falsa |
+| `GET/POST /api/rules`, `/api/rules/bundles` | Devuelve datos fijos (incluida una URI de ECR inventada) | Engaña a quien la use y es un hueco de acceso entre tenants cuando se conecte a datos reales |
+| `GET/POST /api/predictions` | Devuelve registros fijos | Igual |
+| `GET/PUT/DELETE /api/settings/residency` | Valida formatos y **simula** el resto. Está pensada para guardar ARNs de roles de IAM de clientes | Cuando se complete, aceptaría un ARN de un atacante sin autenticar |
+
+**Opciones:**
+
+| Opción | Ventaja | Costo |
+|---|---|---|
+| Proteger (autenticación, tenant, validación) | Conserva el andamiaje | Trabajo en rutas que aún no hacen nada real. Dan una falsa apariencia de función |
+| **Desactivar** (devolver `501 Not Implemented` con una bandera de funciones) | Honesto. Cierra el riesgo hoy. Se reactivan cuando haya implementación real y tenant | Hay que ajustar pruebas que verifican las respuestas fijas |
+| Dejarlas | Cero trabajo | Riesgo latente y mensaje engañoso |
+
+**Mi recomendación:** desactivar `rules`, `bundles`, `predictions` y `residency` (501), y **proteger** `gates/deploy`
+(sesión, tenant, esquema zod y calcular las puntuaciones en el servidor, no tomarlas de quien llama), porque su lógica
+sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de fusionarlo.
+
+---
+
+## 5. Lo que hay que construir de nuevo (no hay en el código hoy)
+
+| Función | Para qué | Frente |
+|---|---|---|
+| Aprobación humana con caducidad | G10 | F4 |
+| Reversa de acciones | G11 | F4 |
+| Auditoría con cadena de hashes | G8 | F3.7 |
+| Canal autenticado agente → núcleo | G1 | F3.8 |
+| Actuadores por clase de acción | ADR 0004 | F4.5 |
+| Almacén PostgreSQL | G8, robustez | F3.6 |
+| Modelo de amenazas | G13 | F1.11 |
+| SBOM y firma de imágenes | G14 | F1.12 |
+
+## 6. Decisiones pendientes que bloquean tareas
+
+| Decisión | Bloquea | Pregunta |
+|---|---|---|
+| Titular del copyright y nombre en `LICENSE` y `NOTICE` | F1.10 | ¿Qué nombre va en el aviso de copyright? ¿Persona, empresa o "TitanOps contributors"? |
+| Procedencia de Quack (¿derivado de un proyecto con otra licencia?) | F1.10 en quack | Hay una mención a `patos-ufscar`. Si quack deriva de otro proyecto, no se puede cambiar su licencia sin revisarlo |
+| ADR 0004 (topología) | F3.4, F3.8, F4.5 | Aceptar, cambiar o rechazar la opción C |
+| Autenticación de agentes (mTLS con qué identidad) | F3.8 | ¿SPIFFE/SPIRE, la malla, o certificados propios con cert-manager? |
+| Rutas stub de OllinAI | F1.3 | ¿Desactivar y proteger como recomiendo? |
