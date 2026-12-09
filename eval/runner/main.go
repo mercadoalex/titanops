@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mercadoalex/titanops/correlation"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	"gopkg.in/yaml.v3"
 )
@@ -225,6 +226,8 @@ func executeCorrelationScenario(scenario CorrelationScenario, filePath string) S
 		AutoActions: []correlation.AutoActionConfig{
 			{Type: "isolate_pod", Enabled: true},
 		},
+		// Scenarios carry fixed historical timestamps, so accept any age.
+		Events: events.Options{MaxAge: 100 * 365 * 24 * time.Hour},
 	}
 
 	engine, err := correlation.NewEngine(cfg, nil, &correlation.NoOpExecutor{})
@@ -237,7 +240,7 @@ func executeCorrelationScenario(scenario CorrelationScenario, filePath string) S
 	ctx := context.Background()
 	for _, ev := range scenario.Inputs.Events {
 		ts, _ := time.Parse(time.RFC3339, ev.Timestamp)
-		event := export.Event{
+		legacy := export.Event{
 			Module:    ev.Module,
 			EventType: ev.EventType,
 			Node:      ev.Node,
@@ -247,6 +250,16 @@ func executeCorrelationScenario(scenario CorrelationScenario, filePath string) S
 			Timestamp: ts,
 			Payload:   []byte(ev.Payload),
 			Labels:    ev.Labels,
+		}
+		// The runner is part of the core: scenario events are built in process and are
+		// internal. FromLegacy validates them.
+		event, err := export.FromLegacy(legacy, export.LegacyOptions{})
+		if err != nil {
+			result.Failures = append(result.Failures, fmt.Sprintf("invalid scenario event: %v", err))
+			return result
+		}
+		if deployment := deploymentEvidence(ev); deployment != nil {
+			event.Evidence = append(event.Evidence, *deployment)
 		}
 		if err := engine.Ingest(ctx, event); err != nil {
 			result.Failures = append(result.Failures, fmt.Sprintf("ingest failed: %v", err))
@@ -301,6 +314,24 @@ func executeCorrelationScenario(scenario CorrelationScenario, filePath string) S
 }
 
 // --- Helpers ---
+
+// deploymentEvidence builds the deployment evidence item the correlation engine reads from an
+// ollinai deployment_risk scenario event, using the scenario labels.
+func deploymentEvidence(ev CorrelationEventInput) *events.Evidence {
+	if ev.Module != "ollinai" || ev.EventType != "deployment_risk" {
+		return nil
+	}
+	attrs := map[string]string{}
+	for _, k := range []string{correlation.AttrRiskScore, correlation.AttrService, correlation.AttrCommitSHA, correlation.AttrDeployer} {
+		if v := ev.Labels[k]; v != "" {
+			attrs[k] = v
+		}
+	}
+	if len(attrs) == 0 {
+		return nil
+	}
+	return &events.Evidence{Kind: correlation.EvidenceKindDeployment, Attributes: attrs}
+}
 
 func countPassed(results []ScenarioResult) int {
 	n := 0

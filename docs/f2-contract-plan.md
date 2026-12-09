@@ -105,13 +105,15 @@ In this environment the install worked because the Go proxy was reachable, so th
 
 ## State after PR 2 (F2.2, 🟡 built, not run end to end)
 
-F2.2 is delivered as four chained PRs (2a events and incident type, 2b export and kernel bus, 2c correlation, 2d gateway). This section describes the code at the end of step 2b. Steps 2c and 2d (correlation, gateway) are separate PRs, merged in order after this one.
+F2.2 is delivered as four chained PRs (2a events and incident type, 2b export and kernel bus, 2c correlation, 2d gateway). This section describes the code at the end of step 2c. Step 2d (the gateway incident store) is a separate PR, merged after this one.
 
 Done (code and tests, `go vet` and `go test -race -count=1` pass per module, not on GitHub Actions):
 
 - `events.NewUUIDv7`, `events.NewUUIDv7At` and `events.Incident` (confidence 0 to 100, UUID v7 id) exist in `shared/titanops-events`. The incident maps to an ordinary event of type `correlation.incident.detected` with at most 15 `event_ref` links. Nothing uses them yet (2b to 2d).
 - `titanops-export` and the kernel bus use `events.Event`. `export.FromLegacy` and `export.ToLegacy` are the edge converters.
 - The export `data` shape of CloudEvents changed under the same `type` string ([export-sinks](export-sinks.md)).
+- `correlation` uses `events.Event` and `events.Incident`. `events.NewUUIDv7` replaces `inc-<UnixNano>` in the engine.
+- `correlation` ingest runs `ApplyIdentity` then `CheckWire` for wire input and `Check` for core input. An event that is not authenticated cannot trigger an automatic action.
 
 Not done, so **H1 is not met** (one event schema is not yet the only one in use):
 

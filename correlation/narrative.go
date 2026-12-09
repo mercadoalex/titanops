@@ -3,10 +3,13 @@ package correlation
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
-	export "github.com/mercadoalex/titanops/shared/titanops-export"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // GenerateNarrative produces a human-readable description of a correlated incident.
@@ -17,16 +20,16 @@ import (
 //
 // When an OllinAI deployment_risk event is in the group, deployment metadata
 // (service name, commit SHA, deployer) is appended if present and non-empty.
-func GenerateNarrative(events []export.Event, matchedAttributes []string, score int) string {
-	if len(events) == 0 {
+func GenerateNarrative(evs []events.Event, matchedAttributes []string, score int) string {
+	if len(evs) == 0 {
 		return "No events to correlate."
 	}
 
 	// Sort events chronologically.
-	sorted := make([]export.Event, len(events))
-	copy(sorted, events)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Timestamp.Before(sorted[j].Timestamp)
+	sorted := make([]events.Event, len(evs))
+	copy(sorted, evs)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].Time.Before(sorted[j].Time)
 	})
 
 	// Collect distinct module contributions.
@@ -37,11 +40,11 @@ func GenerateNarrative(events []export.Event, matchedAttributes []string, score 
 	seen := make(map[string]bool)
 	var reports []moduleReport
 	for _, ev := range sorted {
-		if !seen[ev.Module] {
-			seen[ev.Module] = true
+		if !seen[ev.Source.Module] {
+			seen[ev.Source.Module] = true
 			reports = append(reports, moduleReport{
-				module:    ev.Module,
-				eventType: ev.EventType,
+				module:    cleanText(ev.Source.Module, 32),
+				eventType: cleanText(shortType(ev), 64),
 			})
 		}
 	}
@@ -55,7 +58,7 @@ func GenerateNarrative(events []export.Event, matchedAttributes []string, score 
 	moduleString := joinWithAnd(parts)
 
 	// Build matched attributes string.
-	attrsString := strings.Join(matchedAttributes, ", ")
+	attrsString := cleanText(strings.Join(matchedAttributes, ", "), 64)
 
 	// Calculate duration.
 	duration := eventTimeSpan(sorted)
@@ -70,33 +73,69 @@ func GenerateNarrative(events []export.Event, matchedAttributes []string, score 
 		narrative += " " + deploymentMeta
 	}
 
-	return narrative
+	return cleanText(narrative, narrativeBudget)
+}
+
+// shortType is the event type without its leading "<module>." segment, for example
+// "deployment_risk" for "ollinai.deployment_risk". Narratives read better with the short form.
+func shortType(ev events.Event) string {
+	return strings.TrimPrefix(ev.Type, ev.Source.Module+".")
+}
+
+const (
+	// narrativeBudget bounds GenerateNarrative so the engine can append a fixed note and
+	// still stay within events.MaxSummaryLen (1024 bytes).
+	narrativeBudget = 896
+	// unauthenticatedNote is appended by the engine when fewer than MinTrustedModules modules
+	// have an authenticated origin. It must stay under 128 bytes.
+	unauthenticatedNote = " Not enough authenticated modules: includes unauthenticated claims, no auto-action allowed."
+)
+
+// cleanText makes untrusted text safe for a narrative: it drops invalid UTF-8, control and
+// format characters (including newlines and bidi controls) and cuts the result to at most max
+// bytes on a rune boundary.
+func cleanText(s string, max int) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		if b.Len()+utf8.RuneLen(r) > max {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // generateOllinAIDeploymentMeta builds a deployment metadata string from OllinAI
 // deployment_risk events in the group. Only includes non-empty fields.
 // Returns empty string if no OllinAI deployment_risk event is present or all metadata is empty.
-func generateOllinAIDeploymentMeta(events []export.Event) string {
-	for _, ev := range events {
-		if ev.Module == "ollinai" && ev.EventType == "deployment_risk" {
+func generateOllinAIDeploymentMeta(evs []events.Event) string {
+	for _, ev := range evs {
+		if isDeploymentRisk(ev) {
 			return buildDeploymentMetaString(ev)
 		}
 	}
 	return ""
 }
 
-// buildDeploymentMetaString constructs a narrative fragment from deployment Labels.
+// buildDeploymentMetaString constructs a narrative fragment from the deployment evidence item.
 // Includes service name, commit SHA, and deployer only when present and non-empty.
 // Also includes risk_score if available.
-func buildDeploymentMetaString(ev export.Event) string {
-	if ev.Labels == nil {
+func buildDeploymentMetaString(ev events.Event) string {
+	attrs := deploymentAttrs(ev)
+	if attrs == nil {
 		return ""
 	}
 
-	service := ev.Labels["service"]
-	commitSHA := ev.Labels["commit_sha"]
-	deployer := ev.Labels["deployer"]
-	riskScore := ev.Labels["risk_score"]
+	service := cleanText(attrs[AttrService], 128)
+	commitSHA := cleanText(attrs[AttrCommitSHA], 64)
+	deployer := cleanText(attrs[AttrDeployer], 128)
+	riskScore := ""
+	if extractRiskScore(ev) > 0 || attrs[AttrRiskScore] == "0" {
+		riskScore = strconv.Itoa(extractRiskScore(ev))
+	}
 
 	// If all metadata fields are empty, return nothing.
 	if service == "" && commitSHA == "" && deployer == "" {

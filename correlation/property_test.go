@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	export "github.com/mercadoalex/titanops/shared/titanops-export"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	"pgregory.net/rapid"
 )
 
 // **Validates: Requirements 5.2, 5.3, 5.4**
-// Property 7: Correlation engine generates incidents from matching cross-module events
+// Property 7: Correlation engine generates incidents from matching cross-module evs
 
 // moduleGen generates a valid TitanOps module name.
 func moduleGen() *rapid.Generator[string] {
@@ -28,39 +28,29 @@ func distinctModulesGen(minModules int) *rapid.Generator[[]string] {
 	})
 }
 
-// crossModuleEventsGen generates a set of events from at least 2 distinct modules
+// crossModuleEventsGen generates a set of evs from at least 2 distinct modules
 // sharing the same node, pod, and namespace within a time window.
-func crossModuleEventsGen() *rapid.Generator[[]export.Event] {
-	return rapid.Custom(func(t *rapid.T) []export.Event {
+func crossModuleEventsGen() *rapid.Generator[[]events.Event] {
+	return rapid.Custom(func(t *rapid.T) []events.Event {
 		modules := distinctModulesGen(2).Draw(t, "modules")
 		node := rapid.StringMatching(`node-[a-z0-9]{1,8}`).Draw(t, "node")
 		namespace := rapid.StringMatching(`[a-z]{3,12}`).Draw(t, "namespace")
 		pod := rapid.StringMatching(`pod-[a-z0-9]{1,8}`).Draw(t, "pod")
 
 		baseTime := time.Now().UTC()
-		var events []export.Event
+		var evs []events.Event
 		for i, mod := range modules {
 			// Events within 10 seconds of each other.
 			offset := time.Duration(i) * 2 * time.Second
-			events = append(events, export.Event{
-				Module:    mod,
-				Node:      node,
-				Pod:       pod,
-				Namespace: namespace,
-				EventType: rapid.StringMatching(`[a-z_]{5,20}`).Draw(t, "eventType"),
-				Timestamp: baseTime.Add(-offset),
-				Severity:  "high",
-				Payload:   []byte("test-payload"),
-				EventID:   rapid.StringMatching(`evt-[a-f0-9]{8}`).Draw(t, "eventID"),
-			})
+			evs = append(evs, mk(mod, node, pod, namespace, rapid.StringMatching(`[a-z][a-z_]{4,19}`).Draw(t, "eventType"), baseTime.Add(-offset), "high"))
 		}
-		return events
+		return evs
 	})
 }
 
 func TestProperty7_CrossModuleEvents_GenerateIncident(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		events := crossModuleEventsGen().Draw(t, "events")
+		evs := crossModuleEventsGen().Draw(t, "evs")
 
 		cfg := DefaultConfig()
 		cfg.ConfidenceThreshold = 100 // Disable auto-action for this test.
@@ -70,7 +60,7 @@ func TestProperty7_CrossModuleEvents_GenerateIncident(t *testing.T) {
 		}
 
 		ctx := context.Background()
-		for _, ev := range events {
+		for _, ev := range evs {
 			if err := engine.Ingest(ctx, ev); err != nil {
 				t.Fatalf("Ingest: %v", err)
 			}
@@ -83,7 +73,7 @@ func TestProperty7_CrossModuleEvents_GenerateIncident(t *testing.T) {
 
 		// With ≥2 distinct modules sharing attributes, at least one incident should be generated.
 		if len(incidents) == 0 {
-			t.Fatal("expected at least one correlated incident from cross-module events")
+			t.Fatal("expected at least one correlated incident from cross-module evs")
 		}
 
 		inc := incidents[0]
@@ -95,8 +85,8 @@ func TestProperty7_CrossModuleEvents_GenerateIncident(t *testing.T) {
 
 		// (c) Narrative contains all contributing module names.
 		moduleSet := make(map[string]bool)
-		for _, ev := range events {
-			moduleSet[ev.Module] = true
+		for _, ev := range evs {
+			moduleSet[ev.Source.Module] = true
 		}
 		for mod := range moduleSet {
 			if !strings.Contains(inc.Narrative, mod) {
@@ -108,7 +98,7 @@ func TestProperty7_CrossModuleEvents_GenerateIncident(t *testing.T) {
 
 func TestProperty7_ConfidenceScoreRange(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		// Generate random events from 2-4 modules with varying attributes.
+		// Generate random evs from 2-4 modules with varying attributes.
 		numModules := rapid.IntRange(2, 4).Draw(t, "numModules")
 		allModules := []string{"earthworm", "tlapix", "ebeecontrol", "quack"}
 		modules := allModules[:numModules]
@@ -129,27 +119,19 @@ func TestProperty7_ConfidenceScoreRange(t *testing.T) {
 		}
 
 		baseTime := time.Now().UTC()
-		var events []export.Event
+		var evs []events.Event
 		for i, mod := range modules {
-			ev := export.Event{
-				Module:    mod,
-				Namespace: namespace,
-				EventType: "test_event",
-				Timestamp: baseTime.Add(-time.Duration(i) * 3 * time.Second),
-				Severity:  "high",
-				Payload:   []byte("test"),
-				EventID:   "id",
-			}
+			ev := mk(mod, "", "", namespace, "test_event", baseTime.Add(-time.Duration(i)*3*time.Second), "high")
 			if shareNode {
-				ev.Node = node
+				ev.Subject.Node = node
 			}
 			if shareNamespace {
-				ev.Namespace = namespace
+				ev.Subject.Namespace = namespace
 			}
-			events = append(events, ev)
+			evs = append(evs, ev)
 		}
 
-		score := CalculateConfidence(events, matchedAttrs)
+		score := CalculateConfidence(evs, matchedAttrs)
 
 		if score < 0 || score > 100 {
 			t.Fatalf("confidence score %d out of range [0, 100]", score)
@@ -164,7 +146,7 @@ func TestProperty8_AutoAction_ThresholdGating(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		threshold := rapid.IntRange(1, 100).Draw(t, "threshold")
 
-		// Generate events that produce a known score by controlling module count and attributes.
+		// Generate evs that produce a known score by controlling module count and attributes.
 		numModules := rapid.IntRange(2, 4).Draw(t, "numModules")
 		allModules := []string{"earthworm", "tlapix", "ebeecontrol", "quack"}
 		modules := allModules[:numModules]
@@ -174,19 +156,9 @@ func TestProperty8_AutoAction_ThresholdGating(t *testing.T) {
 		pod := rapid.StringMatching(`pod-[a-z0-9]{1,5}`).Draw(t, "pod")
 
 		baseTime := time.Now().UTC()
-		var events []export.Event
+		var evs []events.Event
 		for i, mod := range modules {
-			events = append(events, export.Event{
-				Module:    mod,
-				Node:      node,
-				Pod:       pod,
-				Namespace: namespace,
-				EventType: "test_event",
-				Timestamp: baseTime.Add(-time.Duration(i) * 2 * time.Second),
-				Severity:  "high",
-				Payload:   []byte("payload"),
-				EventID:   "evt-id",
-			})
+			evs = append(evs, mk(mod, node, pod, namespace, "test_event", baseTime.Add(-time.Duration(i)*2*time.Second), "high"))
 		}
 
 		cfg := DefaultConfig()
@@ -202,7 +174,7 @@ func TestProperty8_AutoAction_ThresholdGating(t *testing.T) {
 		}
 
 		ctx := context.Background()
-		for _, ev := range events {
+		for _, ev := range evs {
 			if err := engine.Ingest(ctx, ev); err != nil {
 				t.Fatalf("Ingest: %v", err)
 			}
@@ -214,7 +186,7 @@ func TestProperty8_AutoAction_ThresholdGating(t *testing.T) {
 		}
 
 		if len(incidents) == 0 {
-			t.Skip("no incidents generated (events may not have met correlation criteria)")
+			t.Skip("no incidents generated (evs may not have met correlation criteria)")
 		}
 
 		inc := incidents[0]
@@ -239,8 +211,8 @@ func TestProperty8_AutoAction_ThresholdGating(t *testing.T) {
 // **Validates: Requirements 2.1, 2.2, 2.3, 2.4, 7.6**
 //
 // For any pair of an OllinAI event and an event from another module, the correlation engine
-// generates a CorrelatedIncident if and only if the events share at least one matching attribute
-// (Node, Pod, or Namespace per module-specific rules) AND both events fall within the configured
+// generates a CorrelatedIncident if and only if the evs share at least one matching attribute
+// (Node, Pod, or Namespace per module-specific rules) AND both evs fall within the configured
 // correlation time window.
 func TestProperty7_CrossModuleCorrelationMatching(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
@@ -253,24 +225,16 @@ func TestProperty7_CrossModuleCorrelationMatching(t *testing.T) {
 		pod := rapid.OneOf(rapid.Just(""), rapid.StringMatching(`pod-[a-z0-9]{3,8}`)).Draw(t, "pod")
 		namespace := rapid.OneOf(rapid.Just(""), rapid.StringMatching(`ns-[a-z]{3,8}`)).Draw(t, "namespace")
 
-		// Decide whether events share the same attribute tuple (correlation match).
+		// Decide whether evs share the same attribute tuple (correlation match).
 		shouldShareTuple := rapid.Bool().Draw(t, "shouldShareTuple")
+		if namespace == "" && (pod != "" || node == "") {
+			namespace = "ns-fixed" // a pod needs a namespace, and an event needs a subject
+		}
 
 		// Build the OllinAI event.
 		ollinaiEventType := rapid.SampledFrom([]string{"deployment_risk", "supply_chain_credential_exfil", "supply_chain_process_anomaly"}).Draw(t, "ollinaiEventType")
 		baseTime := time.Now().UTC()
-		ollinaiEvent := export.Event{
-			Module:    "ollinai",
-			EventType: ollinaiEventType,
-			Node:      node,
-			Pod:       pod,
-			Namespace: namespace,
-			Timestamp: baseTime,
-			Severity:  "high",
-			Payload:   []byte("{}"),
-			EventID:   "ollinai-evt-1",
-			Labels:    map[string]string{},
-		}
+		ollinaiEvent := mk("ollinai", node, pod, namespace, ollinaiEventType, baseTime, "high")
 
 		// Build the other-module event.
 		otherModule := rapid.SampledFrom([]string{"earthworm", "tlapix", "ebeecontrol", "quack"}).Draw(t, "otherModule")
@@ -284,26 +248,15 @@ func TestProperty7_CrossModuleCorrelationMatching(t *testing.T) {
 		} else {
 			// Different attribute tuple — ensure at least one field differs.
 			// Use values that are guaranteed to be different.
-			otherNode = node + "-different"
-			otherPod = pod + "-different"
-			otherNamespace = namespace + "-different"
+			otherNode = "other" + node
+			otherPod = "other" + pod
+			otherNamespace = "other" + namespace
 		}
 
-		otherEvent := export.Event{
-			Module:    otherModule,
-			EventType: "test_event",
-			Node:      otherNode,
-			Pod:       otherPod,
-			Namespace: otherNamespace,
-			Timestamp: baseTime.Add(-5 * time.Second),
-			Severity:  "high",
-			Payload:   []byte("{}"),
-			EventID:   "other-evt-1",
-			Labels:    map[string]string{},
-		}
+		otherEvent := mk(otherModule, otherNode, otherPod, otherNamespace, "test_event", baseTime.Add(-5*time.Second), "high")
 
 		// Use the full engine to test the property.
-		// Both events are ingested "now" so they're within the time window.
+		// Both evs are ingested "now" so they're within the time window.
 		cfg := EngineConfig{
 			TimeWindow:          timeWindow,
 			ConfidenceThreshold: 100, // disable auto-action
@@ -331,7 +284,7 @@ func TestProperty7_CrossModuleCorrelationMatching(t *testing.T) {
 				t.Fatalf("expected correlated incident for shared tuple (node=%q, pod=%q, ns=%q) but got none",
 					node, pod, namespace)
 			}
-			// Verify CalculateConfidence returns > 0 for cross-module events.
+			// Verify CalculateConfidence returns > 0 for cross-module evs.
 			if incidents[0].ConfidenceScore <= 0 {
 				t.Fatalf("expected positive confidence score, got %d", incidents[0].ConfidenceScore)
 			}
@@ -355,8 +308,8 @@ func TestProperty7_CrossModuleCorrelationMatching(t *testing.T) {
 			if namespace != "" {
 				matchedAttrs = append(matchedAttrs, "namespace")
 			}
-			events := []export.Event{ollinaiEvent, otherEvent}
-			score := CalculateConfidence(events, matchedAttrs)
+			evs := []events.Event{ollinaiEvent, otherEvent}
+			score := CalculateConfidence(evs, matchedAttrs)
 			if score <= 0 {
 				t.Fatalf("CalculateConfidence should be > 0 for 2 modules, got %d", score)
 			}
@@ -423,38 +376,19 @@ func TestProperty9_NarrativeMetadataInclusion(t *testing.T) {
 		}
 
 		// Build an OllinAI deployment_risk event.
-		ollinaiEvent := export.Event{
-			Module:    "ollinai",
-			EventType: "deployment_risk",
-			Node:      "node-test",
-			Pod:       "pod-test",
-			Namespace: "ns-test",
-			Timestamp: time.Now().UTC(),
-			Severity:  "high",
-			Payload:   []byte("{}"),
-			EventID:   "ollinai-narrative-test",
-			Labels:    labels,
+		ollinaiEvent := mk("ollinai", "node-test", "pod-test", "ns-test", "deployment_risk", time.Now().UTC(), "high")
+		if len(labels) > 0 {
+			ollinaiEvent.Evidence = []events.Evidence{{Kind: EvidenceKindDeployment, Attributes: labels}}
 		}
 
 		// A second event from another module to form a valid correlation group.
-		otherEvent := export.Event{
-			Module:    "earthworm",
-			EventType: "anomaly_detected",
-			Node:      "node-test",
-			Pod:       "pod-test",
-			Namespace: "ns-test",
-			Timestamp: time.Now().UTC().Add(-5 * time.Second),
-			Severity:  "high",
-			Payload:   []byte("{}"),
-			EventID:   "earthworm-evt-1",
-			Labels:    map[string]string{},
-		}
+		otherEvent := mk("earthworm", "node-test", "pod-test", "ns-test", "anomaly_detected", time.Now().UTC().Add(-5*time.Second), "high")
 
-		events := []export.Event{ollinaiEvent, otherEvent}
+		evs := []events.Event{ollinaiEvent, otherEvent}
 		matchedAttrs := []string{"node", "pod", "namespace"}
-		score := CalculateConfidence(events, matchedAttrs)
+		score := CalculateConfidence(evs, matchedAttrs)
 
-		narrative := GenerateNarrative(events, matchedAttrs, score)
+		narrative := GenerateNarrative(evs, matchedAttrs, score)
 
 		// Property: non-empty label values appear in narrative.
 		if service != "" {
@@ -494,19 +428,19 @@ func TestProperty9_NarrativeMetadataInclusion(t *testing.T) {
 // Feature: ollinai-platform-integration, Property 10: Single-module non-correlation
 // **Validates: Requirements 2.7**
 //
-// For any set of events where all events come from the same module (ollinai),
+// For any set of evs where all evs come from the same module (ollinai),
 // CalculateConfidence returns 0 (since it requires ≥2 distinct modules).
 func TestProperty10_SingleModuleNonCorrelation(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
-		// Generate 1 to 5 OllinAI events.
+		// Generate 1 to 5 OllinAI evs.
 		numEvents := rapid.IntRange(1, 5).Draw(t, "numEvents")
 
-		// Choose a time window so all events are within it.
+		// Choose a time window so all evs are within it.
 		windowSec := rapid.IntRange(60, 300).Draw(t, "windowSec")
 		timeWindow := time.Duration(windowSec) * time.Second
 
 		baseTime := time.Now().UTC()
-		var events []export.Event
+		var evs []events.Event
 		for i := 0; i < numEvents; i++ {
 			eventType := rapid.SampledFrom([]string{
 				"deployment_risk",
@@ -520,21 +454,10 @@ func TestProperty10_SingleModuleNonCorrelation(t *testing.T) {
 			pod := rapid.StringMatching(`pod-[a-z0-9]{3,8}`).Draw(t, "pod")
 			namespace := rapid.StringMatching(`ns-[a-z]{3,8}`).Draw(t, "namespace")
 
-			events = append(events, export.Event{
-				Module:    "ollinai",
-				EventType: eventType,
-				Node:      node,
-				Pod:       pod,
-				Namespace: namespace,
-				Timestamp: baseTime.Add(-time.Duration(i) * 5 * time.Second),
-				Severity:  "high",
-				Payload:   []byte("{}"),
-				EventID:   rapid.StringMatching(`evt-[a-f0-9]{8}`).Draw(t, "eventID"),
-				Labels:    map[string]string{},
-			})
+			evs = append(evs, mk("ollinai", node, pod, namespace, eventType, baseTime.Add(-time.Duration(i)*5*time.Second), "high"))
 		}
 
-		// All events from "ollinai" — same module.
+		// All evs from "ollinai" — same module.
 		// The correlation engine requires ≥2 distinct modules to generate a CorrelatedIncident.
 		cfg := EngineConfig{
 			TimeWindow:          timeWindow,
@@ -546,7 +469,7 @@ func TestProperty10_SingleModuleNonCorrelation(t *testing.T) {
 			t.Fatalf("NewEngine: %v", err)
 		}
 		ctx := context.Background()
-		for _, ev := range events {
+		for _, ev := range evs {
 			if err := engine.Ingest(ctx, ev); err != nil {
 				t.Fatalf("Ingest: %v", err)
 			}
@@ -556,9 +479,9 @@ func TestProperty10_SingleModuleNonCorrelation(t *testing.T) {
 			t.Fatalf("Correlate: %v", err)
 		}
 
-		// Property: no CorrelatedIncident generated from single-module events.
+		// Property: no CorrelatedIncident generated from single-module evs.
 		if len(incidents) != 0 {
-			t.Fatalf("expected no correlated incidents for single-module (ollinai) events, got %d with confidence %d",
+			t.Fatalf("expected no correlated incidents for single-module (ollinai) evs, got %d with confidence %d",
 				len(incidents), incidents[0].ConfidenceScore)
 		}
 	})
