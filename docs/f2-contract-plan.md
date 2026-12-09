@@ -19,7 +19,7 @@ Labels: 🟢 measured, 🟡 built (code and tests exist, not run end to end), �
 | PR | Scope | Repo | Depends on | Status |
 |---|---|---|---|---|
 | 1 | **F2.1** `shared/titanops-events`: proto schema, generated Go, domain types, validation, protobuf codec, CloudEvents mapping, golden and property tests, CI check that generated code is current | titanops | none | 🟡 this PR |
-| 2 | **F2.2** Migrate `export.Event` (and its validator and CloudEvents code), `correlation` types and `gateway` types to `titanops-events`. Edge converters for the old shapes. New incident type (confidence 0 to 100, UUID v7 id, replacing `inc-<UnixNano>`). Adds a UUID v7 generator to `titanops-events` | titanops | 1 | ⚪ |
+| 2 | **F2.2** Migrate `export.Event` (and its validator and CloudEvents code), `correlation` types and `gateway` types to `titanops-events`. Edge converters for the old shapes. New incident type (confidence 0 to 100, UUID v7 id, replacing `inc-<UnixNano>`). Adds a UUID v7 generator to `titanops-events` | titanops | 1 | 🟡 split into four chained PRs (2a to 2d), partial (see "State after PR 2") |
 | 3a | **F2.3** tlapix: convert output to the neutral event (severity scale 0 to 3 to the five levels) | tlapix | 1 released as a tag | ⚪ |
 | 3b | **F2.3** quack: same | quack | 1 released as a tag | ⚪ |
 | 3c | **F2.3** earthworm: same (severity 0 to 5 and free strings) | earthworm | 1 released as a tag | ⚪ |
@@ -69,10 +69,10 @@ In this environment the install worked because the Go proxy was reachable, so th
 
 | Plan said | PR 1 does | Why |
 |---|---|---|
-| UUID v7 for event ids | Accepts lower-case UUID v4 or v7 | Existing emitters use v4. v7 generation arrives with the incident type in PR 2. Tighten to v7 once all emitters are converted |
+| UUID v7 for event ids | Accepts lower-case UUID v4 or v7 | Existing emitters use v4. v7 generation (`NewUUIDv7`) and v7 incident ids arrived in PR 2. Event ids still accept v4 or v7. Tighten to v7 once all emitters are converted |
 | `module` as a string validated against a registry | Same. Registry is `events.DefaultModules` and `Options.Modules` | As planned |
 | Generated code in Go and TypeScript | Go only | TypeScript belongs to F2.4 |
-| Confidence 0 to 100 everywhere | Not in PR 1 | The incident type is in PR 2 |
+| Confidence 0 to 100 everywhere | Not in PR 1 | The incident type is in PR 2 (done: `events.Incident`). The REST action and audit `confidence` is still 0 to 1 and the incident one 0 to 100. See decision A18 |
 | `module` set by the core from the authenticated identity | The schema has `trust_level`. The code that sets it is the ingest channel (F3.8) | Nothing in PR 1 authenticates anyone. `TrustChannelAuthenticated` is a label that only the future channel may set |
 | (not in the plan) | No free-form `payload`. Evidence is a bounded list of small key/value records | A payload of 64 KB of arbitrary bytes was the old shape. It cannot be screened for secrets or injected text |
 
@@ -94,14 +94,34 @@ In this environment the install worked because the Go proxy was reachable, so th
 
 ### Not done in PR 1
 
-- `titanops-export`, `correlation` and `gateway` still use their own types (PR 2). Until then there are still several
-  event definitions in the repository, so **H1 is not met**.
+- `titanops-export`, `correlation` and `gateway` still use their own types (PR 2, see "State after PR 2"). Until then
+  there are still several event definitions in the repository, so **H1 is not met**.
 - No module emits this event yet (PR 3a to 3d).
-- `buf breaking` is not enabled. The schema has not been released. Backward compatibility is covered by the golden
-  protobuf files, which must keep decoding. Enable `buf breaking` against `main` in PR 2.
+- `buf breaking` was not enabled in PR 1. It is enabled now (job `events-codegen`: against `main` on PRs, against the
+  previous commit on pushes to `main`). The golden protobuf files must also keep decoding.
 - The CI job has not run on GitHub Actions. It ran locally with buf v1.50.0.
 - Nothing publishes the schema to a registry. The earlier `proto/README.md` described pushing to the Buf Schema
   Registry. That was never done, and the README is corrected.
+
+## State after PR 2 (F2.2, 🟡 built, not run end to end)
+
+F2.2 is delivered as four chained PRs (2a events and incident type, 2b export and kernel bus, 2c correlation, 2d gateway). This section describes the code at the end of step 2a. Steps 2b to 2d (export and kernel bus, correlation, gateway) are separate PRs, merged in order after this one.
+
+Done (code and tests, `go vet` and `go test -race -count=1` pass per module, not on GitHub Actions):
+
+- `events.NewUUIDv7`, `events.NewUUIDv7At` and `events.Incident` (confidence 0 to 100, UUID v7 id) exist in `shared/titanops-events`. The incident maps to an ordinary event of type `correlation.incident.detected` with at most 15 `event_ref` links. Nothing uses them yet (2b to 2d).
+
+Not done, so **H1 is not met** (one event schema is not yet the only one in use):
+
+- The in-repo modules (earthworm, ebeecontrol, ollinai), `eval/runner` and `testutil` still build `export.Event`. It is
+  converted at `kernel.Emit`. Moving them is F2.3 for the modules.
+- The module repos tlapix, quack, earthworm (its own repo) and db-sensor-operator: F2.3, after the
+  `shared/titanops-events` tag is released.
+- REST `AutonomousAction`, `AuditEntry` (confidence 0 to 1) and the dashboard copies of the REST types: F2.4b and F2.4c.
+- The NATS body of `titanops.ollinai.events` and the module payload structs inside `legacy_payload` evidence.
+- The gateway has no event ingest endpoint and nothing calls `Engine.Ingest` or `CorrelationStore.AddIncident` in
+  `cmd/titanops`. The wiring is F3. Sender authentication is F3.8.
+- The CloudEvents `data` change was never tried against a real receiver.
 
 ## Risks
 
