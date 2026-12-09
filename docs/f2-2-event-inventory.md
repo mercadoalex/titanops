@@ -25,7 +25,7 @@ Build, vet and `go test -race -count=1 ./...` are green in all 16 `go.work` modu
 | `platform.EventEmitter` | `shared/titanops-platform/kernel.go:69` | `Emit(ctx, export.Event)` | kernel | `exporterEmitter` in `cmd/titanops` | none | **migrate** |
 | `earthworm.EventEmitter`, `ebeecontrol.EventEmitter`, `ollinai.EventEmitter` | `modules/*/emitter.go` | module-local emitter interfaces taking `export.Event` | module agents | kernel adapters | NATS (ollinai) | **edge** until **F2.3** |
 | `ollinai.bufferedEvent`, `export.bufferedEvent` | `modules/ollinai/emitter.go:52`, `shared/titanops-export/buffer.go:48` | internal buffer entries | emitters | emitters | none | export buffer: **migrate**. ollinai buffer: **F2.3** |
-| ollinai payloads (`DeploymentRiskPayload`, `DORAMetricsPayload`, `SupplyChainPayload`, ...) and `SerializePayload` | `modules/ollinai/payload.go`, `serialize*.go` | JSON bodies, 64 KB cap | ollinai | carried in `export.Event.Payload` | NATS, webhooks | **F2.3**. Until then they travel as one `legacy_payload` evidence item |
+| ollinai payloads (`DeploymentRiskPayload`, `DORAMetricsPayload`, `SupplyChainPayload`, ...) and `SerializePayload` | `modules/ollinai/payload.go`, `serialize*.go` | JSON bodies, 64 KB cap | ollinai | carried in `export.Event.Payload` | NATS, webhooks | **F2.3**. Until then they travel as one `legacy_payload` evidence item. For `ollinai.deployment_risk`, `FromLegacy` also parses the JSON payload and adds one `deployment` evidence item (`risk_score` 0 to 100, plus `service`, `commit_sha`, `deployer` when present), which the correlation scorer reads for the risk bonus. A payload that is not JSON (for example cut at 64 KB) or has a score outside 0 to 100 gets no bonus |
 | `testutil.Event` | `shared/titanops-config/testutil/generators.go:130` | mirror of `export.Event` for rapid generators | tests | tests | none | **edge** (test mirror, follows `export.Event`; add an `events.Event` generator when needed) |
 | `eval.CorrelationEventInput` | `eval/runner/main.go:146` | YAML scenario event (module, event_type, node, pod, namespace, severity, timestamp, payload, labels) | scenario files | eval runner builds `export.Event` | YAML scenarios | **edge**. Runner converts through `export.FromLegacy` |
 | `correlation.TimedEvent` | `correlation/engine.go:41` | `export.Event` plus ReceivedAt | engine | engine | none | **migrate** (wraps `events.Event`) |
@@ -75,10 +75,20 @@ d. **Legacy payload.** `Payload []byte` becomes one Evidence item of kind `legac
 
 ## Second schema still in use after F2.2
 
-FEAT-005 keeps this list current.
+Final state of the branch (🟡 built; `go vet` and `go test -race -count=1` pass in all 16 modules, not run end to end).
+**H1 ("one event schema") is not met.** What remains:
 
-- `export.Event` as the legacy edge shape (earthworm, ebeecontrol, ollinai emitters, `eval/runner`, `testutil.Event`).
+- `export.Event` as the legacy edge shape: built by earthworm, ebeecontrol and ollinai (in this repo), `eval/runner` and
+  `testutil.Event`, converted by `export.FromLegacy` at `kernel.Emit`. Moving the modules is F2.3.
+- The module repos tlapix, quack, earthworm (own repo) and db-sensor-operator (F2.3, after the `titanops-events` tag).
 - Module payload structs inside `legacy_payload` evidence (ollinai payloads, earthworm and ebeecontrol action results).
 - NATS subject `titanops.ollinai.events` bodies (ollinai wire format).
-- Gateway REST JSON incident, action and audit shapes, and their dashboard TS copies.
-- Vendor shapes in the Splunk, Datadog and Dynatrace backends.
+- Gateway REST JSON: `AutonomousAction`, `AuditEntry` (confidence float 0 to 1) and `CorrelatedIncident` (confidence
+  integer 0 to 100, built from `events.Incident` by `gateway.FromIncident`), and their dashboard TS copies (F2.4b, F2.4c).
+- Vendor shapes in the Splunk, Datadog and Dynatrace backends (rendered from `events.Event` through `ToLegacy`).
+- Wiring: the gateway has no event ingest endpoint (F2.4b / F3.8) and `cmd/titanops` does not call `Engine.Ingest` or
+  `CorrelationStore.AddIncident` (F3).
+
+### Emit error handling in the in-repo modules
+
+`kernel.Emit` returns an error for an event it drops. Traced callers: earthworm returns the error to its caller (`agent.go`), ebeecontrol logs it (`agent.go`), ollinai logs it in the poller, retries it in the webhook handler (3 attempts, then answers 202) and returns it from the verifier. No caller ignores the error silently, but a dropped event is lost after the log line. The kernel log line carries violation fields only.

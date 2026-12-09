@@ -51,5 +51,11 @@ if err == nil {
 - No numeric or unit fields in v1: measurements travel as strings in evidence attributes (max 512 bytes). F2.3 must
   confirm the fit for each module before the first tag.
 
+Users in this repository after F2.2 (🟡 built): `shared/titanops-export` (pipeline and CloudEvents output, with
+`FromLegacy` and `ToLegacy` for the old `export.Event`), `shared/titanops-platform` (kernel bus), `correlation`
+(ingest and incidents) and `gateway` (incident store). `export.Event` is still built by earthworm, ebeecontrol and
+ollinai until F2.3, so this is not yet the only event schema in use. See
+[f2-2-event-inventory](../../docs/f2-2-event-inventory.md).
+
 Tests: `go test -race ./...`. Update golden files after a deliberate format change: `go test -run Golden -update ./...`.
 Regenerate protobuf code: `scripts/gen-events.sh` from the repository root.

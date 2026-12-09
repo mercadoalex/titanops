@@ -91,14 +91,15 @@ Today's `OllinAIResponse` timestamps are strings and `time.Time` elsewhere. In `
 
 | Rule | State |
 |---|---|
-| Resource ids that the platform creates (incidents, actions, approvals, audit entries, events) are **UUID v7**, lower-case, canonical text form | Proposed (A6 in [decisions.md](decisions.md): "UUID v7" is proposed). Not implemented: today incident ids are `inc-<UnixNano>` and action ids are whatever the caller stores |
+| Resource ids that the platform creates (incidents, actions, approvals, audit entries, events) are **UUID v7**, lower-case, canonical text form | Proposed (A6 in [decisions.md](decisions.md): "UUID v7" is proposed). Partly built (🟡): incident ids are UUID v7 since F2.2 (`inc-<UnixNano>` is gone). Action, approval and audit ids are not: action ids are whatever the caller stores |
 | Event ids accept UUID v4 or v7 until all emitters migrate (`shared/titanops-events` v1) | 🟡 Built ([f2-contract-plan](f2-contract-plan.md)) |
 | Ids are opaque to clients. Order is not guaranteed by the id, even though v7 sorts by creation time | Proposed |
 | Ids from the path are validated against the format before any lookup. A malformed id is `400` (`invalid_id`), an unknown well-formed id is `404` | Proposed |
 | Module ids and operator identities use their own patterns (module registry, `[A-Za-z0-9._@-]{1,64}` for identities) | 🟡 Built for identities (`gateway/auth.go`) |
 
-F2.2 adds the UUID v7 generator and the new incident type. Until it merges, the OpenAPI file allows `string` ids on incidents and
-actions with a description of the target format (see the note in the file).
+F2.2 added the UUID v7 generator and the new incident type. Incident ids are UUID v7 only: the gateway incident store rejects
+any other form, and the OpenAPI file says so. Action ids are still whatever the action store was given, so the file allows a
+conservative `string` for them with a description of the target format (see the note in the file).
 
 ## 5. Error model
 
@@ -317,7 +318,7 @@ An incident is the correlation engine's output: a group of related events across
 
 | Field today (`CorrelatedIncident`) | In `/v1` |
 |---|---|
-| `incident_id` (`inc-<UnixNano>`) | `id`, UUID v7 once F2.2 lands |
+| `incident_id` (UUID v7 since F2.2; it was `inc-<UnixNano>`) | `id`, same UUID v7 |
 | `modules`, `matched_attributes`, `narrative` | Same names. `narrative` is **generated text**: it may contain attacker-influenced strings from events and is rendered as plain text only |
 | `confidence` (integer, 0 to 100 in the plan) | `confidence`, integer 0 to 100 |
 | `detected_at`, `action_taken`, `action_outcome` | Same |
