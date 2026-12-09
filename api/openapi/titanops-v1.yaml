@@ -803,9 +803,10 @@ components:
     IncidentId:
       type: string
       description: |
-        Target: UUID v7. Today the correlation engine emits `inc-<UnixNano>`. F2.2 replaces it. Until it lands,
-        both shapes are accepted by this schema.
-      pattern: "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|inc-[0-9]{1,20})$"
+        UUID v7. Since F2.2 the correlation engine creates it with `events.NewUUIDv7`, and the gateway incident store
+        rejects any other form, so `GET /api/correlations` can only return this shape. The old `inc-<UnixNano>` form
+        is gone.
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     ActionId:
       type: string
       description: |

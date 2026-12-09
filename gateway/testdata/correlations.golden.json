@@ -1,0 +1,1 @@
+[{"incident_id":"0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b","modules":["earthworm","ollinai"],"confidence":85,"narrative":"Node anomaly correlated with a risky deployment","matched_attributes":["node","service"],"detected_at":"2030-01-02T03:04:05Z","action_taken":true,"action_outcome":"success"}]

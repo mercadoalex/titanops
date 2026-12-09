@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // testIdentities are the callers known to the test gateway. Each token is "tok-" plus the id.
@@ -496,16 +498,18 @@ func TestCorrelationsEndpoint(t *testing.T) {
 	gw, mux := setupTestGateway(t)
 	ctx := context.Background()
 
-	gw.Correlations().Add(ctx, CorrelatedIncident{
-		IncidentID:    "inc-1",
-		Modules:       []string{"earthworm", "tlapix"},
-		Confidence:    85,
-		Narrative:     "Node anomaly correlated with cert issue",
-		MatchedAttrs:  []string{"node"},
-		DetectedAt:    time.Now().UTC(),
-		ActionTaken:   true,
-		ActionOutcome: "success",
-	})
+	if err := gw.Correlations().AddIncident(ctx, events.Incident{
+		ID:         events.NewUUIDv7(),
+		Modules:    []string{"earthworm", "tlapix"},
+		Confidence: 85,
+		Narrative:  "Node anomaly correlated with cert issue",
+		Time:       time.Now().UTC(),
+		Severity:   events.SeverityHigh,
+		Subject:    events.Subject{Node: "node-1"},
+		EventIDs:   []string{events.NewUUIDv7()},
+	}, IncidentExtra{MatchedAttrs: []string{"node"}, ActionTaken: true, ActionOutcome: "success"}); err != nil {
+		t.Fatalf("AddIncident: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/correlations?window=120m", nil)
 	authAs(req, "viewer-vic")
@@ -524,8 +528,8 @@ func TestCorrelationsEndpoint(t *testing.T) {
 	if len(incidents) != 1 {
 		t.Fatalf("expected 1 incident, got %d", len(incidents))
 	}
-	if incidents[0].IncidentID != "inc-1" {
-		t.Errorf("expected incident ID inc-1, got %s", incidents[0].IncidentID)
+	if incidents[0].Confidence != 85 || !incidents[0].ActionTaken {
+		t.Errorf("unexpected incident: %+v", incidents[0])
 	}
 }
 
