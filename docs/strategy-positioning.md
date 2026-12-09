@@ -46,7 +46,7 @@ medición.
 |---|---|---|
 | **Capa de acción segura** (guardas, aprobación, reversa, auditoría, evidencia) | **Por demostrar, la más prometedora** | Ningún competidor revisado la presenta como su centro. Hipótesis a probar con el teardown de la sección 6. Es lo que ya construimos con más rigor (modo observe, "omitido no es éxito", pruebas de mutación) |
 | **eBeeControl** | Media si se construye sobre Koney y Tetragon. Baja si reimplementa el despliegue de señuelos | La parte única es respuesta y contención con aprobación. La licencia AGPL de Koney obliga a integrar por CRDs y no copiar su código |
-| **Quack** (sched_ext) | **Alta, nicho** | Un scheduler en el kernel guiado por prioridad es técnicamente distinto. La medición la reportó el autor y falta que la actuación llegue al scheduler. Se conecta con las cargas de IA (sección 5) |
+| **Quack** (sched_ext) | **Media.** Corregido el 2026-12-08: antes dije "Alta" | **Gthulhu** (410 estrellas, activo) ya conecta Kubernetes con sched_ext ("Claim2Core": llevar la asignación de Kubernetes a la planificación de tareas del kernel). Quack no es el primero. Lo suyo: prioridades decididas por IA, modo seguro y la unión con cargas de IA (sección 5). La medición la reportó el autor y falta que la actuación llegue al scheduler |
 | **OllinAI** (cambios) | Baja como producto aislado, útil como contexto | Riesgo de despliegue y DORA es un espacio concurrido. Alimenta el RCA con "qué cambió" |
 | **Earthworm** (salud) | Por demostrar | La salud de nodos está bien cubierta por herramientas estándar. La ventaja de la detección temprana con eBPF no está medida |
 | **Tlapix** (certificados) | Baja a media | cert-manager cubre la renovación. El descubrimiento de certificados "sombra" es la idea distinta, pero TLS 1.3 cifra el certificado y el módulo hoy no lo ve (ver STATUS) |
@@ -274,6 +274,82 @@ corta. Nos queda la parte que Koney no hace: **respuesta, aprobación, evidencia
 
 Se pierde algo: dependemos del proyecto de Dynatrace (su calendario, su diseño, su licencia), y sus alertas están hechas
 para Dynatrace. Nosotros consumiríamos los eventos de Tetragon directamente.
+
+## 14. Tu mano de póker: dónde innovar
+
+Dirección del dueño (2026-12-08): **no hace falta ganar el torneo.** La pregunta es cómo formar un buen par con las cartas que
+ya hay (Kubernetes, eBPF, CDC, IA, engaño, cambios), y dónde se puede innovar.
+
+### Qué es un foso, y por qué conviene dejar la palabra
+
+"Foso" viene de *moat*: el foso de agua alrededor de un castillo. En negocios es **lo que hace difícil que alguien te copie o te
+reemplace** (datos propios, costo de cambiar, una marca, una comunidad, una tecnología difícil). Es lenguaje de defensa y de
+competir contra gigantes, que no es lo que quieres. Una palabra mejor para tu caso: **un lugar donde eres la mejor opción
+para un grupo concreto de gente**. Un par bien jugado en una mesa pequeña gana dinero. No hace falta tener la mejor mano
+del casino.
+
+### Lo que hay en el campo (GitHub, 2026-12-08)
+
+Búsqueda en GitHub por descripciones y README. **No cubre software propietario** ni lo que no aparezca en esas palabras. Es una
+guía, no un estudio de mercado.
+
+| Proyecto | Estrellas | Qué hace | Lo relevante para nosotros |
+|---|---|---|---|
+| kagent | 4.7 mil | Marco de agentes de IA nativo de Kubernetes, con herramientas MCP para Kubernetes, Istio, Helm, Argo, Prometheus, Grafana y Cilium | Un lugar donde **conectar** nuestras señales y acciones, no un rival directo |
+| HolmesGPT (CNCF Sandbox) | 4.1 mil | Agente SRE: investiga incidentes y causas raíz con cualquier stack | Compite en RCA, que no queremos |
+| k8sgpt | 8.4 mil | Diagnóstico de Kubernetes con IA | Igual |
+| Inspektor Gadget + `ig-mcp-server` | 3.0 mil y 29 | Herramientas eBPF y una interfaz de IA para depurar. Tiene un modo de solo lectura | eBPF con IA ya existe, orientado a depurar |
+| Coroot | 8.1 mil | Observabilidad de código abierto con eBPF y RCA con IA | El competidor OSS más cercano al "barato con eBPF" |
+| Falco, Tetragon | 9.7 mil, 5.3 mil | Seguridad en tiempo de ejecución | Base, no rivales |
+| Koney | 99 (AGPL) | Señuelos para Kubernetes | Componente |
+| `cloudleaf-k8s` | 0 | "Engaño autónomo y contención 100% reversible para agentes de IA y cargas en Kubernetes" | **Alguien más tiene la misma idea** que la pareja B de abajo. Sin tracción todavía |
+| Gthulhu | 410 | Plataforma de planificación en tiempo de ejecución: Kubernetes + eBPF + sched_ext | Se solapa con Quack |
+| Debezium | 13 mil | CDC | No encontré una capa de observabilidad de CDC para Kubernetes en GitHub. La búsqueda es superficial |
+
+### Tus cartas, evaluadas
+
+| Carta | Fuerza | Por qué |
+|---|---|---|
+| Tu experiencia (AWS, Kubernetes, eBPF, observabilidad) | **Alta** | Es lo que mejor distingue a un proyecto pequeño. Poca gente reúne las cuatro |
+| eBPF y conocimiento del kernel | Alta, pero no única | Tetragon, Falco, Coroot y OBI son comunes. Lo raro es lo que haces **con** eso |
+| CDC (Lactifluus + Debezium) | **Rara.** Valor desconocido | No vi competidores directos. Falta saber si alguien lo quiere |
+| Engaño (eBeeControl + Koney) | Media | Koney es del dominio público. La parte nuestra es la respuesta |
+| IA | Común | Todos tienen agentes. Distingue **cómo** se les deja actuar |
+| Cambios de despliegue (OllinAI) | Débil sola | Espacio concurrido. Útil como contexto |
+| Scheduler (Quack) | Media | Gthulhu ya está ahí |
+| Guardas, aprobación, reversa, auditoría | **Pendiente de construir, pero es la carta que une a las demás** | Casi todo el código abierto de IA para Kubernetes investiga, no gobierna la acción. **No lo verifiqué para HolmesGPT ni kagent** |
+
+### Cuatro pares posibles
+
+| Par | Cartas | Idea | Qué parece novedoso (hipótesis) | Cómo comprobarlo barato |
+|---|---|---|---|---|
+| **A. Manos seguras para agentes de IA** | IA + guardas + RBAC + evidencia de eBPF | **No hacer otro agente.** Ser el punto de control por el que pasa cualquier agente antes de tocar un clúster: propone, una persona aprueba, un actuador ejecuta, se puede deshacer, queda auditado. Se expone por MCP para que HolmesGPT, kagent o cualquier agente lo use | Los agentes investigan, pero **la gobernanza de la acción** parece poco cubierta en código abierto. Es un **complemento** de los agentes, no un competidor | Un servidor MCP con `proponer_aislamiento` y `aprobar`, y una demo con un agente existente en 1 a 2 semanas |
+| **B. Señuelos para la era de los agentes** | Engaño + IA + respuesta segura | Señuelos pensados para agentes: llaves falsas de proveedores de LLM, herramientas MCP "trampa" que un agente comprometido por inyección de instrucciones intentaría usar, pesos de modelo falsos | Koney es genérico. `cloudleaf-k8s` apunta ahí pero sin tracción. El **ángulo de IA** de los señuelos está poco explorado | Koney + una llave falsa + una herramienta MCP trampa + un "agente rebelde" simulado. 2 semanas |
+| **C. Datos que cambian** | CDC + cambios de despliegue + eventos de kernel | "¿Qué datos cambiaron después de este despliegue?" Correlacionar un rollout con ráfagas de escrituras, cambios de esquema o borrados masivos | Sin competidores directos que yo haya visto. **Pero** el CDC solo ve escrituras, y hoy Lactifluus cubre solo PostgreSQL | Lactifluus sobre PostgreSQL en kind + un despliegue + un evento neutral. 2 semanas |
+| **D. El kernel decide con contexto de Kubernetes** | sched_ext + IA + guardas | Prioridades de CPU decididas con señales de Kubernetes, con modo seguro | Gthulhu ya está. Lo nuevo sería el vínculo con **cargas de IA** (inferencia en GPU) | Reproducir el efecto de ruido de CPU sobre GPU. Requiere GPU |
+
+### Lo que propongo
+
+1. **El par A es la identidad.** "Cuando un agente de IA actúa sobre tu clúster, que sea con manos seguras." No compite con
+   Datadog, ni con HolmesGPT, ni con kagent: los **usa**. Encaja con "no pelear la guerra del RCA".
+2. **El par B es la primera demostración concreta** (la cuña W1, con Koney y eBeeControl). Muestra el par A funcionando sobre una
+   señal de alta precisión. También hay que vigilar a `cloudleaf-k8s`.
+3. **El par C es la exploración acotada** (W2).
+4. **El par D se pospone** hasta tener una prueba de que el ruido de CPU afecta a la inferencia. Gthulhu hace que Quack deje de
+   ser el primero.
+
+Es una hipótesis. La parte A **no la he verificado contra software propietario ni contra las funciones de aprobación de
+HolmesGPT y kagent**. Se comprueba leyendo sus documentos de aprobación y con entrevistas (sección 6).
+
+### Innovaciones concretas que se pueden construir y probar
+
+| # | Idea | Qué la hace nueva | Prueba |
+|---|---|---|---|
+| 1 | **Servidor MCP de acciones con aprobación**: los agentes proponen, no ejecutan | Gobernanza de la acción como servicio | Demo con un agente real |
+| 2 | **Señuelos para agentes**: llaves de LLM falsas y herramientas MCP trampa | Engaño específico de la era de agentes | Agente rebelde simulado, alerta en segundos |
+| 3 | **Acción corroborada**: una acción de alto impacto exige dos señales independientes (por ejemplo, señuelo + un cambio de despliegue reciente) | Reduce falsos positivos sin más "IA" | Medir precisión y recuperación con el banco de pruebas de evaluación (`eval/runner`) |
+| 4 | **Evidencia que viaja con la propuesta**: un paquete de evidencia firmado (CloudEvents) | Auditoría verificable | Verificación de firma de punta a punta |
+| 5 | **Cambios de datos tras un despliegue** | Une CDC con el despliegue | Sección del par C |
 
 ## Fuentes
 
