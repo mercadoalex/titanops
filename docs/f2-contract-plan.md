@@ -1,0 +1,112 @@
+# F2 implementation plan: event contract and API standard
+
+Status: **proposal**, written 2026-12-10 with the first PR of F2. Source plan:
+[plan-security-wiring-apis.md](plan-security-wiring-apis.md), section "F2". Gates: H1 ("one event schema") needs
+F2.1 and F2.2. H2 needs all of F2.
+
+Labels: 🟢 measured, 🟡 built (code and tests exist, not run end to end), ⚪ planned.
+
+## Decisions this plan relies on
+
+- Contract first. Events are defined before the wiring (F3).
+- One event schema. Go backend. The proto file is the source and the Go code is generated.
+- Findings and actions travel as CloudEvents 1.0 (ADR 0001). A signed Standard Webhooks style request is the fallback.
+- An event is observed data. It is never a command, and its fields are untrusted input (ADR 0004, threat model B1 and B4).
+- The API standard (versioned `/v1`, error model, pagination, idempotency, auth, OpenAPI) is written down in F2.4 before the gateway changes.
+
+## Pull requests
+
+| PR | Scope | Repo | Depends on | Status |
+|---|---|---|---|---|
+| 1 | **F2.1** `shared/titanops-events`: proto schema, generated Go, domain types, validation, protobuf codec, CloudEvents mapping, golden and property tests, CI check that generated code is current | titanops | none | 🟡 this PR |
+| 2 | **F2.2** Migrate `export.Event` (and its validator and CloudEvents code), `correlation` types and `gateway` types to `titanops-events`. Edge converters for the old shapes. New incident type (confidence 0 to 100, UUID v7 id, replacing `inc-<UnixNano>`). Adds a UUID v7 generator to `titanops-events` | titanops | 1 | ⚪ |
+| 3a | **F2.3** tlapix: convert output to the neutral event (severity scale 0 to 3 to the five levels) | tlapix | 1 released as a tag | ⚪ |
+| 3b | **F2.3** quack: same | quack | 1 released as a tag | ⚪ |
+| 3c | **F2.3** earthworm: same (severity 0 to 5 and free strings) | earthworm | 1 released as a tag | ⚪ |
+| 3d | **F2.3** db-sensor-operator: same | db-sensor-operator | 1 released as a tag | ⚪ |
+| 4a | **F2.4** API standard document (`docs/api-standard.md`) and OpenAPI file for the existing gateway routes. No behavior change | titanops | none (can start in parallel with 2) | ⚪ |
+| 4b | **F2.4** Gateway `/v1`: problem+json errors, cursor pagination, `Idempotency-Key`, `DisallowUnknownFields`, `/livez` and `/readyz`. Old `/api/*` kept for one release, then removed | titanops | 2, 4a | ⚪ |
+| 4c | **F2.4** Generated TypeScript client in `dashboard/` replaces the hand-copied types | titanops | 4b | ⚪ |
+| 5 | **F2.5** OllinAI: real endpoints and API-key authentication. The titanops adapter is aligned to them | ollinai, titanops | 2, and the OllinAI stub decision (S9, plan section 4) | ⚪ |
+
+Each PR leaves `main` green. PRs 3a to 3d are independent of each other and can run in parallel after a
+`shared/titanops-events/v0.1.0` tag exists. Without the tag, a sibling repo can test against a local checkout with a
+`replace` directive, but cannot merge that.
+
+### Known limits of the v1 schema
+
+v1 has no numeric or unit fields. Measurements (tlapix risk scores, quack latency, earthworm heartbeat gaps) travel as
+strings in evidence attributes, at most 512 bytes each, with the unit in the key name (for example `gap_seconds`). F2.3
+must confirm, for each of tlapix, quack, earthworm and db-sensor-operator, that this fits before the
+`shared/titanops-events/v0.1.0` tag is cut. If it does not, add typed fields to v1 (additive) before the tag.
+
+`trust_level` and `source.module` on the wire are claims. F2.2 must call `events.ApplyIdentity` on every event from
+outside the core, with a test that an `internal` claim is replaced. Nothing authenticates a sender until F3.8.
+
+### What can run offline here
+
+Everything in PRs 1, 2 and 4a: Go build, vet and tests use the local module cache. Code generation needs `buf` and
+`protoc-gen-go` installed once with `go install` (a network step). After that `scripts/gen-events.sh` runs offline.
+In this environment the install worked because the Go proxy was reachable, so the tools were installed into
+`/projects/sandbox/.tools/bin` (outside the repository). PRs 3a to 3d need the tag (network, or a `replace`). PR 4c needs
+`npm` and an OpenAPI generator, which is not verified yet. PR 5 needs the OllinAI repository's own toolchain.
+
+## PR 1 (F2.1): what it adds
+
+| Item | Where | Status |
+|---|---|---|
+| Schema (`Event`, `Source`, `Subject`, `Evidence`, `Severity`, `TrustLevel`) | `proto/titanops/events/v1/events.proto` | 🟡 |
+| Generated Go (protoc-gen-go v1.34.2) | `shared/titanops-events/gen/titanops/events/v1/events.pb.go` | 🟡 |
+| Domain types, no I/O | `shared/titanops-events/event.go` | 🟡 |
+| `Validate` and `Check`: required fields, formats, enums, size limits, secret screening, time window | `validate.go` | 🟡 |
+| Protobuf codec with size limit and unknown-enum rejection | `proto.go` | 🟡 |
+| CloudEvents 1.0 mapping with strict parsing | `cloudevents.go` | 🟡 |
+| Golden files (CloudEvents JSON, protobuf bytes) and rapid property tests | `*_test.go`, `testdata/` | 🟡 |
+| CI job `events-codegen`: `buf lint` and "generated code is current" | `.github/workflows/ci.yml`, `scripts/gen-events.sh --check` | 🟡 (not run on GitHub Actions yet) |
+
+### Differences from the F2 table in the plan
+
+| Plan said | PR 1 does | Why |
+|---|---|---|
+| UUID v7 for event ids | Accepts lower-case UUID v4 or v7 | Existing emitters use v4. v7 generation arrives with the incident type in PR 2. Tighten to v7 once all emitters are converted |
+| `module` as a string validated against a registry | Same. Registry is `events.DefaultModules` and `Options.Modules` | As planned |
+| Generated code in Go and TypeScript | Go only | TypeScript belongs to F2.4 |
+| Confidence 0 to 100 everywhere | Not in PR 1 | The incident type is in PR 2 |
+| `module` set by the core from the authenticated identity | The schema has `trust_level`. The code that sets it is the ingest channel (F3.8) | Nothing in PR 1 authenticates anyone. `TrustChannelAuthenticated` is a label that only the future channel may set |
+| (not in the plan) | No free-form `payload`. Evidence is a bounded list of small key/value records | A payload of 64 KB of arbitrary bytes was the old shape. It cannot be screened for secrets or injected text |
+
+### Validation rules in PR 1
+
+- Required: schema version 1, id, time, type, severity, source module, trust level, at least one subject field.
+- Formats: id is a lower-case UUID v4 or v7. Type is 2 to 6 dotted lower-case words. Namespace is a DNS label.
+  Node, pod and resource names are DNS-style. Label keys and values follow Kubernetes rules.
+- Limits: 16 evidence items, 16 attributes each, 32 labels, summary 1024 bytes, attribute value 512 bytes, 64 KiB for
+  the sum of all fields and for any encoded form (CloudEvents JSON allows 128 KiB for escaping overhead).
+- Text: valid UTF-8, no control characters.
+- Time: at most 5 minutes in the future and at most 1 hour old, judged against the receiver's clock. Defaults are
+  starting values. F3.8 sets the real replay window together with id deduplication in the receiver.
+- Secrets: attribute and label keys that contain `password`, `secret`, `token`, `apikey`, `authorization`,
+  `credential`, `privatekey`, `cookie` or `bearer` are rejected. Values that look like a PEM private key, a bearer token,
+  an AWS access key id, a JWT or `password=...` are rejected. This is a screen for obvious mistakes. It does not make
+  an event safe to carry a secret, and it can reject a legitimate key such as `secret_name` (use another key).
+- Errors never contain the rejected value, and keys that are not plain identifiers are not echoed.
+
+### Not done in PR 1
+
+- `titanops-export`, `correlation` and `gateway` still use their own types (PR 2). Until then there are still several
+  event definitions in the repository, so **H1 is not met**.
+- No module emits this event yet (PR 3a to 3d).
+- `buf breaking` is not enabled. The schema has not been released. Backward compatibility is covered by the golden
+  protobuf files, which must keep decoding. Enable `buf breaking` against `main` in PR 2.
+- The CI job has not run on GitHub Actions. It ran locally with buf v1.50.0.
+- Nothing publishes the schema to a registry. The earlier `proto/README.md` described pushing to the Buf Schema
+  Registry. That was never done, and the README is corrected.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Sibling repos cannot depend on a Go module that is not tagged | The orchestrator tags `shared/titanops-events/v0.1.0` after PR 1 merges (see `scripts/release.sh`) |
+| Secret screening gives false confidence | Documented as a screen. The rule for emitters stays "do not put secrets in events". Redaction policy is the open privacy decision (D12) |
+| Replay window and clock skew defaults are guesses | Marked as defaults. Tested with the options. Revisit in F3.8 |
+| Dropping the free-form payload breaks emitters that need it | PR 3 converts each emitter and records what evidence it needs. Add typed evidence kinds, not a bytes field |
