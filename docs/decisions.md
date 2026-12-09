@@ -1,0 +1,91 @@
+# Decision log
+
+One place to see what has been decided, what is only proposed, and what is still open. Each row points to the document that
+holds the reasoning. The ADRs hold the options and trade-offs. This page is the index.
+
+**Status words.** *Decided*: the project owner chose it. *Agreed in principle*: the direction is chosen, the details are
+still to be reviewed. *Proposed*: written up, not yet chosen. *Open*: a question without an answer yet.
+
+Owner: Alejandro Mercado Peña. Last updated: 2026-12-08. Dates are when the decision was made, in the conversation or the PR.
+
+---
+
+## Product and strategy
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| P1 | Keep the repositories separate. titanops integrates. No new monorepo | Decided | Modules have their own lifecycles and owners | [multi-repo integration](multi-repo-integration.md) |
+| P2 | Kubernetes only. Other runtimes are out of scope | Decided | A single support matrix and test matrix. The specialty | [ADR 0002](adr/0002-kubernetes-scope.md) |
+| P3 | Dashboards run in the cluster first. The hosted app is a later fleet view | Decided | Data stays with the customer. The gateway already has auth and roles | [ADR 0001](adr/0001-vendor-neutral-integration.md) |
+| P4 | Do not compete on AI root-cause analysis | Decided | Datadog, Dynatrace, Komodor, Metoro and open-source agents already do. The aim is not to win that market | [strategy](strategy-positioning.md) |
+| P5 | Differentiate by the combination: high-precision signals (decoys, kernel, data changes), correlated, with human-approved response, open source (Apache-2.0), neutral | Agreed in principle | No single item is unique. The combination and its delivery might be | [strategy §9](strategy-positioning.md) |
+| P6 | Position as the safe-action layer. Autonomy ladder L0 to L4 | Proposed | Investigation is crowded. Governing the action is less so (unverified for some open-source agents) | [strategy §4](strategy-positioning.md) |
+| P7 | Pair A (safe hands for AI agents) as identity, pair B (decoys for the agent era) as the first demo, pair C (data changes) as a two-week exploration. Pair D later | Proposed | Plays a small table well. Complements agent frameworks | [strategy §14](strategy-positioning.md) |
+| P8 | One main wedge plus one time-boxed exploration. Main: deception and safe response (eBeeControl). Exploration: data changes (Lactifluus). Later: AI workloads | Agreed in principle | A small team cannot split evenly | [strategy §10](strategy-positioning.md) |
+| P9 | eBeeControl builds on Koney and Tetragon and integrates with Koney only through its Kubernetes resources | Proposed | Saves M2. AGPL rules out copying or importing. The wedge plan is not edited yet | [strategy §13](strategy-positioning.md) |
+
+## Architecture
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| A1 | Vendor-neutral integration: OTLP/HTTP and Prometheus for telemetry, CloudEvents for findings and actions, a signed webhook as the fallback. Sink, Source and Enricher interfaces | Decided | Works on any backend. Different jobs need different formats | [ADR 0001](adr/0001-vendor-neutral-integration.md) |
+| A2 | Core topology: modular monolith core, node agents, actuators split by privilege. Built in stages. No separate correlation service, no NATS at first | Decided | Separates the privilege to observe from the privilege to act | [ADR 0004](adr/0004-core-topology.md) |
+| A3 | Agent to core channel: gRPC streaming with mutual TLS | Decided | Authenticated, versioned, typed | [ADR 0004](adr/0004-core-topology.md) |
+| A4 | Agent identity: cert-manager CA, SPIFFE-shaped identities (`spiffe://<trust-domain>/ns/<ns>/sa/<sa>`), one identity per module first, SPIRE later. Agent events are untrusted input. High-impact actions need a second independent signal | Decided | No new control plane. The format makes SPIRE a drop-in later | [ADR 0004](adr/0004-core-topology.md), [architecture §3](architecture.md) |
+| A5 | The event contract comes before the wiring | Decided | Four event definitions diverge today | [plan F2](plan-security-wiring-apis.md) |
+| A6 | Contract details: protobuf as the source with generated code, CloudEvents envelope, five severity levels, module validated against a registry, confidence 0 to 100, UUID v7 | Proposed | Details to review in the contract work | [plan F2](plan-security-wiring-apis.md) |
+| A7 | Wire the platform and fix the APIs | Decided | The flow is not connected today | [plan F3](plan-security-wiring-apis.md), [review](architecture-review-2026-12.md) |
+| A8 | API standard: `/v1`, `application/problem+json`, cursor pagination, `Idempotency-Key`, OpenAPI as the source | Agreed in principle | Details in the plan | [plan F2](plan-security-wiring-apis.md) |
+| A9 | Hexagonal architecture for the domain core only (correlation, guards, approval). A thin repository layer for CRUD | Proposed | Avoids over-engineering | [review §3](architecture-review-2026-12.md) |
+| A10 | Persistence: PostgreSQL as the primary store, with a hash-chained audit log | Proposed | Runs in the customer's cluster too. Needed for durability | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md), [plan F3.6](plan-security-wiring-apis.md) |
+| A11 | Action control: human approval (L3), expiry, undo and one shared guard implementation before any enforced production use | Decided | A false positive must not isolate a pod unseen | [plan F4](plan-security-wiring-apis.md), [strategy §12](strategy-positioning.md) |
+
+## SaaS and platform stack
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| S1 | The SaaS runs on AWS first. Azure and Google Cloud only when a customer asks | Decided | One cloud, one security story | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S2 | Move off Vercel | Decided | Two clouds per request, long-lived keys, harder for AWS-centric customers | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md), [migration plan](saas-aws-migration-plan.md) |
+| S3 | "Cloud API" is a concept, applied as three layers: OpenTofu modules with a fixed interface, ports for queue/storage/keys, and a Kubernetes control plane deferred | Decided | A later cloud move touches modules and a few adapters | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S4 | Compute: standard EKS with Karpenter and Cilium. ECS Fargate if the team is small and new to Kubernetes | Proposed | Cilium is the chosen CNI, and EKS Auto Mode may not allow it (to verify) | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S5 | Languages: Go for backend and agents, TypeScript and React for the UI, C for kernel eBPF, Python and Bash for scripts. Rust by documented exception | Decided | One policy instead of per-repo choices | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S6 | Infrastructure as code: OpenTofu | Decided | HashiCorp Terraform is under the BSL. OpenTofu reads the same HCL | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S7 | CI/CD: GitHub Actions, with push-based delivery first. A GitOps controller later if needed | Decided | Fewer components first | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S8 | No long-lived cloud keys. OIDC from CI, IAM roles for workloads, KMS envelope encryption | Decided | Closes the Vercel and IAM-user exposure | [ADR 0003](adr/0003-saas-on-aws-and-tech-alignment.md) |
+| S9 | OllinAI: disable `rules`, `bundles`, `predictions`, `residency`. Protect `gates/deploy` with session, tenant, schema and server-side scoring. After PR #7 | Decided | They return fixed data and skip tenant checks | [plan §4](plan-security-wiring-apis.md) |
+
+## Licensing and third-party code
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| L1 | License: Apache-2.0. Copyright holder: Alejandro Mercado Peña (for now) | Decided | Open source, permissive | LICENSE, NOTICE |
+| L2 | Kernel-side eBPF keeps a GPL-compatible license (the kernel requires it). Userspace is Apache-2.0 | Decided | Same arrangement as Tetragon | [policy](third-party-code-policy.md) |
+| L3 | Third-party code policy: no copying or importing AGPL or GPL-3.0 code. Talk to such programs as separate programs | Decided | Keeps our code Apache-2.0 | [policy](third-party-code-policy.md) |
+| L4 | Quack is not relicensed for now. It keeps its MIT notice (team "patos") and its GPL-2.0 BPF scheduler. New code may be Apache-2.0 | Proposed | Provenance is not fully known | [strategy](strategy-positioning.md), quack `NOTICE` pending |
+| L5 | ebeecontrol from MIT to Apache-2.0 | Open | The owner appears to be the sole author. Needs confirmation | |
+| L6 | OllinAI: open source or part of the hosted product | Open | README says MIT with no LICENSE file | |
+
+## Security
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| X1 | Nothing is called production until the production gate (18 requirements) passes | Decided | "We cannot go to production without being covered" | [plan §1](plan-security-wiring-apis.md) |
+| X2 | Chart RBAC is least privilege. No shared ClusterRole. A CI check enforces it | Decided and done | The earlier chart undid the standalone fixes | [chart RBAC](chart-rbac.md) |
+| X3 | Fine-grained controls everywhere: authentication and least privilege for Earthworm, Quack and Tlapix | Decided | Several endpoints accept unauthenticated writes | [plan F1.5 to F1.8](plan-security-wiring-apis.md) |
+| X4 | Safe by default: observe or dry-run, enforce opt-in, "skipped" is never "success" | Decided | | [safety defaults](safety-defaults.md) |
+| X5 | A threat model exists before any production claim | Decided | None exists today | [plan F1.11](plan-security-wiring-apis.md) |
+
+## Open questions
+
+| Question | Blocks | Recommendation |
+|---|---|---|
+| Is Cilium allowed on EKS Auto Mode? | Cluster build | Check the AWS docs or a test cluster. Standard EKS if not |
+| Who wrote Quack's scheduler and service code, and where did SCX_MUS come from? | Quack licensing | Answer from the owner and the "patos" team |
+| Pairs A, B and C as proposed? | Strategy and pitch | Confirm |
+| Is OpenShift supported? arm64? | Support matrix | Decide with the first customer |
+| Does the Koney integration replace milestone M2 of the wedge plan? | The wedge plan | Edit `WEDGE-E2E.md` |
+| Which authentication provider for the SaaS? | SSO work | Needs its own ADR |
+| Team size and Kubernetes experience for operating the SaaS | EKS versus ECS Fargate | Owner input |
+| What do the AI agents do, and what price model? | Positioning | Owner input |
+| Which tool for license scanning and SBOM in CI? | F1.12 | go-licenses, cargo-deny, syft |
+| Data privacy: what leaves the cluster and what is redacted | The SaaS design | Privacy review |

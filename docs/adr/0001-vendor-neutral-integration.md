@@ -1,6 +1,6 @@
 # ADR 0001: Vendor-neutral integration with different formats for different jobs
 
-- Status: Proposed
+- Status: **Accepted** by the project owner on 2026-12-08
 - Date: 2026-12-08
 - Deciders: project owner
 - Scope: titanops (integrator) and the modules it connects (earthworm, tlapix, ebeecontrol, quack, OllinAI, Lactifluus)

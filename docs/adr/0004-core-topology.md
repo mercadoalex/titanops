@@ -1,6 +1,6 @@
 # ADR 0004: Core topology. Modular monolith, node agents and actuators by privilege
 
-- Status: **Accepted** by the project owner on 2026-12-08: option C, built in stages, with gRPC and mutual TLS for the agent-to-core channel. **Open:** agent identity (see "Agent identity" below, recommendation given)
+- Status: **Accepted** by the project owner on 2026-12-08: option C, built in stages, with gRPC and mutual TLS for the agent-to-core channel, and agent identity from cert-manager with SPIFFE-shaped identities (decided the same day)
 - Date: 2026-12-08
 - Related: [architecture review](../architecture-review-2026-12.md) (sections 5 and 6), [ADR 0003](0003-saas-on-aws-and-tech-alignment.md), [chart RBAC](../chart-rbac.md)
 
@@ -100,7 +100,7 @@ single active core.
 gRPC streaming with mutual TLS, carrying the CloudEvents-compatible event ([ADR 0001](0001-vendor-neutral-integration.md)).
 The core takes the emitting module from the client certificate identity, never from the event body.
 
-### Agent identity (open, recommendation below)
+### Agent identity (decided)
 
 Every agent needs a verifiable identity so the core can fix the `module` field and reject impostors.
 
@@ -111,11 +111,14 @@ Every agent needs a verifiable identity so the core can fix the `module` field a
 | **C. Service mesh mTLS** | The mesh sidecar or node proxy does mutual TLS and gives each workload an identity | Transparent to our code | Assumes the customer runs a mesh and that it covers node agents, many of which use the host network. Ties us to one mesh. We cannot assume it |
 | **D. Projected ServiceAccount tokens** | The agent sends a short-lived, audience-bound token. The core validates it | No PKI. Identity is the ServiceAccount. Rotated by the kubelet | Not mutual TLS. The core needs to call `TokenReview` or fetch the cluster's signing keys. `TokenReview` is a `create` on a Kubernetes API, which our chart check forbids unless it gets a named exception |
 
-**Recommendation: A now, with SPIFFE-shaped identities, and keep B as an upgrade.**
+**Decision (2026-12-08): A now, with SPIFFE-shaped identities, and B (SPIRE) as an upgrade.**
 
 1. Use **cert-manager with a CA we control per installation**. Certificates are short-lived (for example 24 hours) and renewed automatically.
-2. Put the identity in the certificate as a **SPIFFE-style URI SAN**, for example `spiffe://<cluster>/ns/titanops/module/earthworm`. The core
-   authorizes on that URI only. Replacing cert-manager with SPIRE later then changes the issuer, not the core.
+2. Put the identity in the certificate as a **SPIFFE URI SAN** of the form `spiffe://<trust-domain>/ns/<namespace>/sa/<serviceaccount>`, for example
+   `spiffe://cluster-a.titanops.local/ns/titanops/sa/earthworm-agent`. The core authorizes on that URI only and maps
+   `ServiceAccount → module` in its own configuration. Replacing cert-manager with SPIRE later then changes the issuer, not the core.
+   The `/sa/` form is the default SPIRE uses for Kubernetes workloads, so no mapping changes later. (The example first discussed used
+   `/module/<name>`. The `/sa/` form replaces it for that reason.)
 3. Start with **one identity per module**, not per pod. Because that identity is shared, treat every agent event as **untrusted input**:
    events never trigger an action on their own. A disruptive action needs the context check, the guard, an approval (L3) and,
    for high-impact actions, **corroboration by a second independent signal**.

@@ -1,6 +1,6 @@
 # ADR 0002: TitanOps is Kubernetes-only
 
-- Status: Proposed
+- Status: **Accepted** by the project owner on 2026-12-08 ("Kubernetes is the specialty"). The open decisions at the end (OpenShift, distributions and versions, arm64, when to revisit) are still open
 - Date: 2026-12-08
 - Deciders: project owner
 - Scope: titanops and its modules (earthworm, tlapix, ebeecontrol, quack, OllinAI). Lactifluus is a sibling Kubernetes operator.
