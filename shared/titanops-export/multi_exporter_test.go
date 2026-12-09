@@ -6,18 +6,20 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // mockBackend is a test double for the Backend interface.
 type mockBackend struct {
 	name    string
 	enabled bool
-	sendFn  func(ctx context.Context, event Event) error
+	sendFn  func(ctx context.Context, event events.Event) error
 }
 
 func (m *mockBackend) Name() string { return m.name }
 func (m *mockBackend) IsEnabled() bool { return m.enabled }
-func (m *mockBackend) Send(ctx context.Context, event Event) error {
+func (m *mockBackend) Send(ctx context.Context, event events.Event) error {
 	if m.sendFn != nil {
 		return m.sendFn(ctx, event)
 	}
@@ -33,12 +35,12 @@ type panicBackend struct {
 
 func (p *panicBackend) Name() string    { return p.name }
 func (p *panicBackend) IsEnabled() bool  { return p.enabled }
-func (p *panicBackend) Send(ctx context.Context, event Event) error {
+func (p *panicBackend) Send(ctx context.Context, event events.Event) error {
 	panic(p.msg)
 }
 
-func testEvent() Event {
-	return Event{
+func testEvent() events.Event {
+	return dom(Event{
 		Namespace: "default",
 		Timestamp: time.Now(),
 		Severity:  "high",
@@ -46,7 +48,7 @@ func testEvent() Event {
 		EventType: "anomaly_detected",
 		Payload:   []byte(`{"score": 0.95}`),
 		EventID:   "test-event-001",
-	}
+	})
 }
 
 func TestMultiExporter_SingleBackendSuccess(t *testing.T) {
@@ -54,7 +56,7 @@ func TestMultiExporter_SingleBackendSuccess(t *testing.T) {
 	backend := &mockBackend{
 		name:    "prometheus",
 		enabled: true,
-		sendFn: func(ctx context.Context, event Event) error {
+		sendFn: func(ctx context.Context, event events.Event) error {
 			atomic.AddInt32(&called, 1)
 			return nil
 		},
@@ -83,7 +85,7 @@ func TestMultiExporter_MultipleBackendSuccess(t *testing.T) {
 		&mockBackend{
 			name:    "prometheus",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				atomic.AddInt32(&callCount, 1)
 				return nil
 			},
@@ -91,7 +93,7 @@ func TestMultiExporter_MultipleBackendSuccess(t *testing.T) {
 		&mockBackend{
 			name:    "splunk",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				atomic.AddInt32(&callCount, 1)
 				return nil
 			},
@@ -99,7 +101,7 @@ func TestMultiExporter_MultipleBackendSuccess(t *testing.T) {
 		&mockBackend{
 			name:    "otlp",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				atomic.AddInt32(&callCount, 1)
 				return nil
 			},
@@ -129,21 +131,21 @@ func TestMultiExporter_OneBackendFails_OthersSucceed(t *testing.T) {
 		&mockBackend{
 			name:    "prometheus",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return nil
 			},
 		},
 		&mockBackend{
 			name:    "splunk",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return errSplunk
 			},
 		},
 		&mockBackend{
 			name:    "otlp",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return nil
 			},
 		},
@@ -197,14 +199,14 @@ func TestMultiExporter_AllBackendsFail(t *testing.T) {
 		&mockBackend{
 			name:    "prometheus",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return errors.New("prometheus down")
 			},
 		},
 		&mockBackend{
 			name:    "splunk",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return errors.New("splunk timeout")
 			},
 		},
@@ -241,7 +243,7 @@ func TestMultiExporter_DisabledBackendsSkipped(t *testing.T) {
 		&mockBackend{
 			name:    "prometheus",
 			enabled: false, // disabled
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				t.Error("disabled backend should not be called")
 				return nil
 			},
@@ -249,7 +251,7 @@ func TestMultiExporter_DisabledBackendsSkipped(t *testing.T) {
 		&mockBackend{
 			name:    "splunk",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				atomic.AddInt32(&enabledCalled, 1)
 				return nil
 			},
@@ -280,7 +282,7 @@ func TestMultiExporter_BackendPanicRecovery(t *testing.T) {
 		&mockBackend{
 			name:    "stable",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				return nil
 			},
 		},
@@ -325,7 +327,7 @@ func TestMultiExporter_ConcurrencyIsolation(t *testing.T) {
 		&mockBackend{
 			name:    "slow",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				time.Sleep(200 * time.Millisecond)
 				return nil
 			},
@@ -333,7 +335,7 @@ func TestMultiExporter_ConcurrencyIsolation(t *testing.T) {
 		&mockBackend{
 			name:    "fast",
 			enabled: true,
-			sendFn: func(ctx context.Context, event Event) error {
+			sendFn: func(ctx context.Context, event events.Event) error {
 				atomic.StoreInt64(&fastDone, time.Now().UnixNano())
 				return nil
 			},

@@ -24,7 +24,7 @@ func TestRetryDecisionByStatus(t *testing.T) {
 		srv := newTestSink(t)
 		srv.status = func(int) int { return c.status }
 		b := NewWebhookBackend(WebhookConfig{Endpoint: srv.URL + "/h"}, nil, srv.options()...)
-		err := b.Send(context.Background(), sampleEvent())
+		err := b.Send(context.Background(), dom(sampleEvent()))
 		if got := len(srv.requests()); got != c.attempts {
 			t.Errorf("status %d: %d attempts, want %d", c.status, got, c.attempts)
 		}
@@ -38,7 +38,7 @@ func TestSendErrorsNameTheStatusButNotTheQuery(t *testing.T) {
 	srv := newTestSink(t)
 	srv.status = func(int) int { return 403 }
 	b := NewWebhookBackend(WebhookConfig{Endpoint: srv.URL + "/h?token=SECRETQ"}, nil, srv.options()...)
-	err := b.Send(context.Background(), sampleEvent())
+	err := b.Send(context.Background(), dom(sampleEvent()))
 	if err == nil || !strings.Contains(err.Error(), "HTTP 403") {
 		t.Fatalf("want an HTTP 403 error, got %v", err)
 	}

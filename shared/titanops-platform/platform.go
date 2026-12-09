@@ -20,6 +20,7 @@ import (
 	"time"
 
 	ai "github.com/mercadoalex/titanops/shared/titanops-ai"
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 	k8s "github.com/mercadoalex/titanops/shared/titanops-k8s"
 )
@@ -54,6 +55,10 @@ type Kernel interface {
 
 	// Emit publishes an event to the correlation engine and all subscribers.
 	// Events must be emitted within 5 seconds of the triggering action.
+	//
+	// The argument is the legacy edge shape: the kernel converts it with export.FromLegacy and
+	// validates it. An event that fails conversion is logged without its content, dropped, and
+	// reported as an error. Handlers and the emitter receive events.Event with TrustInternal.
 	Emit(ctx context.Context, event export.Event) error
 
 	// Subscribe registers a handler for events matching the given filter.
@@ -92,16 +97,18 @@ type Kernel interface {
 // --- Event Bus Types ---
 
 // EventHandler is a callback invoked when a matching event is received.
-type EventHandler func(ctx context.Context, event export.Event)
+type EventHandler func(ctx context.Context, event events.Event)
 
 // EventFilter determines which events a subscriber receives.
 type EventFilter struct {
 	// Module filters events by source module. Empty means all modules.
 	Module string
-	// EventType filters by event type. Empty means all types.
+	// EventType filters by event type. Empty means all types. It matches the full event type
+	// ("earthworm.heartbeat_missed") or the module-local name without the module prefix
+	// ("heartbeat_missed").
 	EventType string
 	// MinSeverity filters events at or above this severity.
-	// Valid values: "critical", "high", "medium", "low", "informational".
+	// Valid values: "critical", "high", "medium", "low", "informational" (events.Severity).
 	// Empty means all severities.
 	MinSeverity string
 }

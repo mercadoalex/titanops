@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // Backend represents a single export destination.
@@ -11,7 +13,7 @@ type Backend interface {
 	// Name returns the identifier for this backend (e.g., "prometheus", "splunk").
 	Name() string
 	// Send exports an event to this backend.
-	Send(ctx context.Context, event Event) error
+	Send(ctx context.Context, event events.Event) error
 	// IsEnabled returns whether this backend is currently active.
 	IsEnabled() bool
 }
@@ -50,7 +52,7 @@ func NewMultiExporter(backends ...Backend) *MultiExporter {
 // Export sends an event to all enabled backends concurrently.
 // Each backend runs in its own goroutine. Failure in one does not affect others.
 // Returns a result for each enabled backend.
-func (m *MultiExporter) Export(ctx context.Context, event Event) []ExportResult {
+func (m *MultiExporter) Export(ctx context.Context, event events.Event) []ExportResult {
 	enabledBackends := m.enabledBackends()
 	if len(enabledBackends) == 0 {
 		return nil
@@ -73,7 +75,7 @@ func (m *MultiExporter) Export(ctx context.Context, event Event) []ExportResult 
 
 // sendToBackend sends an event to a single backend with panic recovery.
 // It never panics — any panic from the backend is recovered and returned as an error.
-func (m *MultiExporter) sendToBackend(ctx context.Context, backend Backend, event Event) (result ExportResult) {
+func (m *MultiExporter) sendToBackend(ctx context.Context, backend Backend, event events.Event) (result ExportResult) {
 	result.Backend = backend.Name()
 
 	// Recover from panics in backend.Send

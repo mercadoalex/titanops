@@ -7,6 +7,8 @@ import (
 	"math"
 	"sync"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 const (
@@ -46,7 +48,7 @@ func (e *RetryExhaustedError) Error() string {
 
 // bufferedEvent wraps an event with retry state for the ring buffer.
 type bufferedEvent struct {
-	event    Event
+	event    events.Event
 	attempts int
 	nextTry  time.Time
 }
@@ -111,7 +113,7 @@ func NewRingBuffer(backendName string, cfg *RingBufferConfig) *RingBuffer {
 
 // Push adds an event to the buffer. If the buffer is full, the oldest event
 // is evicted and a warning is emitted with the discard count.
-func (rb *RingBuffer) Push(event Event) {
+func (rb *RingBuffer) Push(event events.Event) {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 
@@ -133,7 +135,7 @@ func (rb *RingBuffer) Push(event Event) {
 
 // Peek returns the next event ready for retry without removing it.
 // Returns nil if the buffer is empty or no events are ready.
-func (rb *RingBuffer) Peek() *Event {
+func (rb *RingBuffer) Peek() *events.Event {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 
@@ -183,7 +185,7 @@ func (rb *RingBuffer) MarkFailure() error {
 
 			if rb.items[i].attempts >= rb.maxRetries {
 				// Discard event after max retries
-				eventID := rb.items[i].event.EventID
+				eventID := rb.items[i].event.ID
 				rb.items = append(rb.items[:i], rb.items[i+1:]...)
 				rb.dropped++
 
@@ -249,16 +251,16 @@ func (rb *RingBuffer) Info() BufferInfo {
 
 // Drain removes and returns all events from the buffer.
 // This is useful for testing or shutdown scenarios.
-func (rb *RingBuffer) Drain() []Event {
+func (rb *RingBuffer) Drain() []events.Event {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 
-	events := make([]Event, len(rb.items))
+	out := make([]events.Event, len(rb.items))
 	for i, item := range rb.items {
-		events[i] = item.event
+		out[i] = item.event
 	}
 	rb.items = rb.items[:0]
-	return events
+	return out
 }
 
 // ProcessBuffer attempts to send buffered events to the backend.

@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	export "github.com/mercadoalex/titanops/shared/titanops-export"
 )
 
@@ -55,38 +56,49 @@ type Spec struct {
 	CheckHeaders func(t *testing.T, h http.Header, body []byte, now time.Time)
 	// CheckBody validates the format-specific shape of a delivered body. Optional. The suite
 	// already checks the body is valid JSON and contains the event ID.
-	CheckBody func(t *testing.T, body []byte, ev export.Event)
+	CheckBody func(t *testing.T, body []byte, ev events.Event)
 }
 
-// GoldenEvents are the events every sink must deliver.
-func GoldenEvents() map[string]export.Event {
+// GoldenEvents are the events every sink must deliver. They are valid domain events: they pass
+// events.Check at their own time, and they are built through the legacy converter so the legacy
+// payload handling is exercised too.
+func GoldenEvents() map[string]events.Event {
 	ts := time.Date(2026, 12, 8, 10, 30, 0, 123_000_000, time.UTC)
-	return map[string]export.Event{
+	legacy := map[string]export.Event{
 		"minimal": {
 			Namespace: "default", Timestamp: ts, Severity: "low", Module: "earthworm",
-			EventType: "node_anomaly_detected", EventID: "evt-min-0001", Payload: []byte("{}"),
+			EventType: "node_anomaly_detected", EventID: "00000000-0000-4000-8000-000000000001", Payload: []byte("{}"),
 		},
 		"full": {
 			Namespace: "production", Timestamp: ts, Severity: "critical", Module: "ebeecontrol",
-			EventType: "honeytoken_accessed", EventID: "evt-full-0002", Node: "worker-1",
+			EventType: "honeytoken_accessed", EventID: "00000000-0000-4000-8000-000000000002", Node: "worker-1",
 			Pod: "agent-abc123", Payload: []byte(`{"score":0.95,"detail":"a \"quoted\" value"}`),
 			Labels: map[string]string{"cluster": "prod-us-east", "team": "sre"},
 		},
 		"unicode_and_control_chars": {
 			Namespace: "prod", Timestamp: ts, Severity: "medium", Module: "tlapix",
-			EventType: "cert_expiry_warning", EventID: "evt-uni-0003",
+			EventType: "cert_expiry_warning", EventID: "00000000-0000-4000-8000-000000000003",
 			Payload: []byte("línea\nnueva\t\u2603 <script>&"),
-			Labels:  map[string]string{"name": "ñandú"},
+			Labels:  map[string]string{"name": "nandu"},
 		},
 		"empty_payload": {
 			Namespace: "default", Timestamp: ts, Severity: "informational", Module: "quack",
-			EventType: "scheduling_decision", EventID: "evt-empty-0004",
+			EventType: "scheduling_decision", EventID: "00000000-0000-4000-8000-000000000004",
 		},
 		"max_size_payload": {
 			Namespace: "default", Timestamp: ts, Severity: "high", Module: "correlation",
-			EventType: "incident", EventID: "evt-big-0005", Payload: []byte(strings.Repeat("x", 64*1024)),
+			EventType: "incident", EventID: "00000000-0000-4000-8000-000000000005", Payload: []byte(strings.Repeat("x", 64*1024)),
 		},
 	}
+	out := make(map[string]events.Event, len(legacy))
+	for name, l := range legacy {
+		e, err := export.FromLegacy(l, export.LegacyOptions{})
+		if err != nil {
+			panic("exporttest: golden event " + name + ": " + err.Error())
+		}
+		out[name] = e
+	}
+	return out
 }
 
 // server is a scriptable https endpoint.
@@ -187,8 +199,8 @@ func RunSinkConformance(t *testing.T, spec Spec) {
 				if !json.Valid(r.Body) {
 					t.Fatalf("body is not valid JSON: %.200s", r.Body)
 				}
-				if !strings.Contains(string(r.Body), e.EventID) {
-					t.Errorf("body does not contain the event ID %q", e.EventID)
+				if !strings.Contains(string(r.Body), e.ID) {
+					t.Errorf("body does not contain the event ID %q", e.ID)
 				}
 				if spec.CheckBody != nil {
 					spec.CheckBody(t, r.Body, e)
@@ -396,7 +408,7 @@ func RunSinkConformance(t *testing.T, spec Spec) {
 			go func(i int) {
 				defer wg.Done()
 				e := ev
-				e.EventID = fmt.Sprintf("evt-conc-%04d", i)
+				e.ID = fmt.Sprintf("00000000-0000-4000-8000-%012d", i+100)
 				errs <- b.Send(ctx, e)
 			}(i)
 		}

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // PrometheusBackend formats events as Prometheus exposition text metrics.
@@ -29,7 +31,7 @@ func (p *PrometheusBackend) IsEnabled() bool {
 
 // Send formats the event as Prometheus exposition text and logs it.
 // Real HTTP serving will be added later.
-func (p *PrometheusBackend) Send(_ context.Context, event Event) error {
+func (p *PrometheusBackend) Send(_ context.Context, event events.Event) error {
 	_, err := FormatPrometheus(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "prometheus", Cause: err}
@@ -38,7 +40,8 @@ func (p *PrometheusBackend) Send(_ context.Context, event Event) error {
 }
 
 // FormatPrometheus formats an event as Prometheus exposition text.
-func FormatPrometheus(event Event) (string, error) {
+func FormatPrometheus(e events.Event) (string, error) {
+	event := ToLegacy(e)
 	var sb strings.Builder
 
 	// Sanitize metric name components
@@ -107,7 +110,7 @@ func (o *OTLPBackend) IsEnabled() bool {
 
 // Send posts the event as an OTLP/HTTP JSON logs request to Endpoint (path /v1/logs is used when
 // the endpoint has none).
-func (o *OTLPBackend) Send(ctx context.Context, event Event) error {
+func (o *OTLPBackend) Send(ctx context.Context, event events.Event) error {
 	body, err := FormatOTLPLogsRequest(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "otlp", Cause: err}
@@ -144,7 +147,8 @@ type otlpResource struct {
 //
 // Deprecated: this is not a valid OTLP/HTTP request body (it lacks the resourceLogs/scopeLogs
 // envelope). OTLPBackend sends FormatOTLPLogsRequest instead.
-func FormatOTLP(event Event) ([]byte, error) {
+func FormatOTLP(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	record := otlpLogRecord{
 		TimeUnixNano:   event.Timestamp.UnixNano(),
 		SeverityNumber: severityToOTLPNumber(event.Severity),
@@ -230,7 +234,8 @@ type otlpLogRecordV1 struct {
 }
 
 // FormatOTLPLogsRequest formats an event as an OTLP/HTTP JSON logs export request.
-func FormatOTLPLogsRequest(event Event) ([]byte, error) {
+func FormatOTLPLogsRequest(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	str := func(k, v string) otlpAttr { return otlpAttr{Key: k, Value: otlpAnyValue{StringValue: v}} }
 	ts := fmt.Sprintf("%d", event.Timestamp.UnixNano())
 	rec := otlpLogRecordV1{
@@ -297,7 +302,7 @@ func (s *SplunkBackend) IsEnabled() bool {
 
 // Send posts the event to the HEC endpoint (/services/collector/event is used when HECUrl has no
 // path) with the token in the Authorization header.
-func (s *SplunkBackend) Send(ctx context.Context, event Event) error {
+func (s *SplunkBackend) Send(ctx context.Context, event events.Event) error {
 	body, err := FormatSplunkHEC(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "splunk", Cause: err}
@@ -317,7 +322,8 @@ type splunkHECEvent struct {
 }
 
 // FormatSplunkHEC formats an event as Splunk HEC JSON.
-func FormatSplunkHEC(event Event) ([]byte, error) {
+func FormatSplunkHEC(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	host := event.Node
 	if host == "" {
 		host = event.Pod
@@ -367,7 +373,7 @@ func (d *DynatraceBackend) IsEnabled() bool {
 
 // Send posts the event to the Events API v2 (/api/v2/events/ingest is used when APIUrl has no path)
 // with the token in the Authorization header. Not yet verified against a live tenant.
-func (d *DynatraceBackend) Send(ctx context.Context, event Event) error {
+func (d *DynatraceBackend) Send(ctx context.Context, event events.Event) error {
 	body, err := FormatDynatrace(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "dynatrace", Cause: err}
@@ -397,7 +403,8 @@ type dynatraceEvent struct {
 }
 
 // FormatDynatrace formats an event as Dynatrace API JSON.
-func FormatDynatrace(event Event) ([]byte, error) {
+func FormatDynatrace(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	dtEventType := severityToDynatraceEventType(event.Severity)
 
 	properties := map[string]string{
@@ -511,9 +518,9 @@ func (w *WebhookBackend) IsEnabled() bool {
 }
 
 // Send formats the event as JSON and dispatches it if it passes the severity filter.
-func (w *WebhookBackend) Send(ctx context.Context, event Event) error {
+func (w *WebhookBackend) Send(ctx context.Context, event events.Event) error {
 	// Filter by severity before dispatch
-	if !w.matchesSeverity(event.Severity) {
+	if !w.matchesSeverity(string(event.Severity)) {
 		return nil // Event filtered out, not an error
 	}
 
@@ -523,13 +530,15 @@ func (w *WebhookBackend) Send(ctx context.Context, event Event) error {
 
 	var body []byte
 	var err error
-	contentType := CloudEventsContentType
+	contentType := events.CloudEventsContentType
+	msgID := event.ID // the id the receiver sees in the body, used for the signature
 	switch strings.ToLower(w.config.Format) {
 	case "", "cloudevents":
 		body, err = FormatCloudEvent(event)
 	case "json":
 		body, err = FormatWebhook(event)
 		contentType = "application/json"
+		msgID = ToLegacy(event).EventID
 	default:
 		return &BackendFormatError{BackendName: w.Name(), Cause: fmt.Errorf("unknown format %q", w.config.Format)}
 	}
@@ -541,13 +550,13 @@ func (w *WebhookBackend) Send(ctx context.Context, event Event) error {
 		h := map[string]string{"Content-Type": contentType}
 		if w.signKey != nil {
 			ts := w.now().Unix()
-			h[headerWebhookID] = event.EventID
+			h[headerWebhookID] = msgID
 			h[headerWebhookTimestamp] = strconv.FormatInt(ts, 10)
-			h[headerWebhookSignature] = signStandardWebhook(w.signKey, event.EventID, ts, body)
+			h[headerWebhookSignature] = signStandardWebhook(w.signKey, msgID, ts, body)
 		}
 		return h
 	}
-	if w.signKey != nil && event.EventID == "" {
+	if w.signKey != nil && msgID == "" {
 		return &BackendFormatError{BackendName: w.Name(), Cause: ErrMissingEventID}
 	}
 	return w.snd.postWith(ctx, w.config.Endpoint, headers, body)
@@ -587,7 +596,8 @@ type webhookPayload struct {
 }
 
 // FormatWebhook formats an event as generic JSON for webhook dispatch.
-func FormatWebhook(event Event) ([]byte, error) {
+func FormatWebhook(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	payload := webhookPayload{
 		EventID:   event.EventID,
 		Timestamp: event.Timestamp.UTC().Format(time.RFC3339Nano),

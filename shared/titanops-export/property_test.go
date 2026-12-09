@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 	"pgregory.net/rapid"
 )
 
@@ -31,7 +32,7 @@ func genValidEvent() *rapid.Generator[Event] {
 			Payload:   []byte(rapid.StringMatching(`[a-zA-Z0-9]{1,100}`).Draw(t, "payload")),
 			Node:      rapid.SampledFrom([]string{"node-01", "node-02", "worker-a"}).Draw(t, "node"),
 			Pod:       rapid.SampledFrom([]string{"app-pod-1", "web-frontend", "api-backend"}).Draw(t, "pod"),
-			EventID:   fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", rapid.IntRange(0, 0xFFFFFFFF).Draw(t, "u1"), rapid.IntRange(0, 0xFFFF).Draw(t, "u2"), rapid.IntRange(0, 0xFFFF).Draw(t, "u3"), rapid.IntRange(0, 0xFFFF).Draw(t, "u4"), rapid.Int64Range(0, 0xFFFFFFFFFFFF).Draw(t, "u5")),
+			EventID:   fmt.Sprintf("%08x-%04x-4%03x-8%03x-%012x", rapid.IntRange(0, 0xFFFFFFFF).Draw(t, "u1"), rapid.IntRange(0, 0xFFFF).Draw(t, "u2"), rapid.IntRange(0, 0xFFF).Draw(t, "u3"), rapid.IntRange(0, 0xFFF).Draw(t, "u4"), rapid.Int64Range(0, 0xFFFFFFFFFFFF).Draw(t, "u5")),
 			Labels:    map[string]string{"app": "titanops", "env": "test"},
 		}
 	})
@@ -57,7 +58,7 @@ type pbtMockBackend struct {
 
 func (m *pbtMockBackend) Name() string    { return m.name }
 func (m *pbtMockBackend) IsEnabled() bool { return m.enabled }
-func (m *pbtMockBackend) Send(_ context.Context, _ Event) error {
+func (m *pbtMockBackend) Send(_ context.Context, _ events.Event) error {
 	m.sendCount.Add(1)
 	return m.failErr
 }
@@ -71,7 +72,7 @@ func TestProperty3_ExportAdapterProducesCorrectlyFormattedOutput(t *testing.T) {
 
 		switch backendType {
 		case "prometheus":
-			output, err := FormatPrometheus(event)
+			output, err := FormatPrometheus(dom(event))
 			if err != nil {
 				t.Fatalf("FormatPrometheus failed: %v", err)
 			}
@@ -91,7 +92,7 @@ func TestProperty3_ExportAdapterProducesCorrectlyFormattedOutput(t *testing.T) {
 			}
 
 		case "otlp":
-			output, err := FormatOTLP(event)
+			output, err := FormatOTLP(dom(event))
 			if err != nil {
 				t.Fatalf("FormatOTLP failed: %v", err)
 			}
@@ -112,7 +113,7 @@ func TestProperty3_ExportAdapterProducesCorrectlyFormattedOutput(t *testing.T) {
 			}
 
 		case "splunk":
-			output, err := FormatSplunkHEC(event)
+			output, err := FormatSplunkHEC(dom(event))
 			if err != nil {
 				t.Fatalf("FormatSplunkHEC failed: %v", err)
 			}
@@ -135,7 +136,7 @@ func TestProperty3_ExportAdapterProducesCorrectlyFormattedOutput(t *testing.T) {
 			}
 
 		case "dynatrace":
-			output, err := FormatDynatrace(event)
+			output, err := FormatDynatrace(dom(event))
 			if err != nil {
 				t.Fatalf("FormatDynatrace failed: %v", err)
 			}
@@ -158,7 +159,7 @@ func TestProperty3_ExportAdapterProducesCorrectlyFormattedOutput(t *testing.T) {
 			}
 
 		case "webhook":
-			output, err := FormatWebhook(event)
+			output, err := FormatWebhook(dom(event))
 			if err != nil {
 				t.Fatalf("FormatWebhook failed: %v", err)
 			}
@@ -211,7 +212,7 @@ func TestProperty4_ConcurrentExportIsolation(t *testing.T) {
 		event := genValidEvent().Draw(t, "event")
 
 		ctx := context.Background()
-		results := exporter.Export(ctx, event)
+		results := exporter.Export(ctx, dom(event))
 
 		// Must get one result per enabled backend
 		if len(results) != numBackends {
@@ -278,7 +279,7 @@ func TestProperty5_ExportBufferGrowthEvictionAndRetry(t *testing.T) {
 				Payload:   []byte(fmt.Sprintf("event-%d", i)),
 				EventID:   fmt.Sprintf("evt-%d", i),
 			}
-			rb.Push(event)
+			rb.Push(dom(event))
 
 			// PROPERTY: buffer never exceeds capacity
 			currentLen := rb.Len()
@@ -359,7 +360,7 @@ func TestProperty6_WebhookSeverityFiltering(t *testing.T) {
 		// Also verify via Send: a filtered-out event succeeds without a request; a matching event
 		// succeeds and is delivered exactly once.
 		before := len(srv.requests())
-		if err := webhook.Send(context.Background(), event); err != nil {
+		if err := webhook.Send(context.Background(), dom(event)); err != nil {
 			t.Fatalf("webhook Send returned unexpected error: %v", err)
 		}
 		sent := len(srv.requests()) - before

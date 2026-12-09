@@ -406,7 +406,7 @@ func (e *Engine) emitIncident(ctx context.Context, incident CorrelatedIncident) 
 		Payload:   []byte(incident.Narrative),
 	}
 	// Best-effort export; don't block on failure.
-	_ = e.exporter.Export(ctx, event)
+	e.exportLegacy(ctx, event)
 }
 
 // alertOperatorOnFailure emits an alert when an auto-action fails.
@@ -425,5 +425,15 @@ func (e *Engine) alertOperatorOnFailure(ctx context.Context, incident Correlated
 		EventID:   fmt.Sprintf("alert-%s", incident.IncidentID),
 		Payload:   []byte(msg),
 	}
-	_ = e.exporter.Export(ctx, event)
+	e.exportLegacy(ctx, event)
+}
+
+// exportLegacy converts an event built in the legacy shape and exports it. An event that fails
+// conversion is dropped, never exported unvalidated. FEAT-004 replaces this with events.Incident.
+func (e *Engine) exportLegacy(ctx context.Context, legacy export.Event) {
+	ev, err := export.FromLegacy(legacy, export.LegacyOptions{})
+	if err != nil {
+		return
+	}
+	_ = e.exporter.Export(ctx, ev)
 }

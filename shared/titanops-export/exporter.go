@@ -5,6 +5,8 @@ package export
 import (
 	"context"
 	"time"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // Exporter manages concurrent export to all configured backends.
@@ -13,7 +15,7 @@ type Exporter interface {
 	// Export sends an event to all enabled backends concurrently.
 	// Returns a result for each backend indicating success or failure.
 	// Failure in one backend does not block others.
-	Export(ctx context.Context, event Event) []ExportResult
+	Export(ctx context.Context, event events.Event) []ExportResult
 
 	// BufferStatus returns current buffer utilization per backend.
 	// The map key is the backend identifier (e.g., "prometheus", "splunk").
@@ -130,7 +132,11 @@ type ExportResult struct {
 	Error error
 }
 
-// Event represents a telemetry event to be exported to configured backends.
+// Event is the legacy edge shape that the in-repo modules (earthworm, ebeecontrol, ollinai)
+// still build until F2.3.
+//
+// Deprecated: the export pipeline takes events.Event. Convert with FromLegacy at the edge. This
+// type is not a second schema to extend: add fields to events.Event instead.
 type Event struct {
 	// Namespace is the Kubernetes namespace where the event originated.
 	Namespace string

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
 // DatadogBackend posts events to the Datadog Events API (v1).
@@ -27,7 +29,7 @@ func (d *DatadogBackend) IsEnabled() bool {
 
 // Send posts the event to /api/v1/events (used when APIUrl has no path) with the key in the
 // DD-API-KEY header. Not yet verified against a live Datadog account.
-func (d *DatadogBackend) Send(ctx context.Context, event Event) error {
+func (d *DatadogBackend) Send(ctx context.Context, event events.Event) error {
 	body, err := FormatDatadog(event)
 	if err != nil {
 		return &BackendFormatError{BackendName: "datadog", Cause: err}
@@ -53,7 +55,8 @@ const (
 )
 
 // FormatDatadog formats an event as a Datadog Events API v1 body.
-func FormatDatadog(event Event) ([]byte, error) {
+func FormatDatadog(e events.Event) ([]byte, error) {
+	event := ToLegacy(e)
 	host := event.Node
 	if host == "" {
 		host = event.Pod

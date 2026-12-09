@@ -1,27 +1,15 @@
 package export
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	events "github.com/mercadoalex/titanops/shared/titanops-events"
+)
 
 // MaxPayloadSize is the maximum allowed payload size in bytes (64 KB).
 const MaxPayloadSize = 65536
-
-// ValidSeverities contains the accepted severity level values.
-var ValidSeverities = map[string]bool{
-	"critical":      true,
-	"high":          true,
-	"medium":        true,
-	"low":           true,
-	"informational": true,
-}
-
-// ValidModules contains the accepted module identifier values.
-var ValidModules = map[string]bool{
-	"tlapix":      true,
-	"earthworm":   true,
-	"ebeecontrol": true,
-	"quack":       true,
-	"correlation": true,
-}
 
 // ValidationError represents a field-level validation failure.
 type ValidationError struct {
@@ -38,7 +26,13 @@ func (ve ValidationError) Error() string {
 	return fmt.Sprintf("field %q: %s (got %q)", ve.Field, ve.Message, ve.Value)
 }
 
-// ValidateEvent validates an Event against the shared event schema constraints.
+// ValidateEvent validates a legacy Event against its edge-shape constraints.
+//
+// Deprecated: the registries are those of titanops-events (events.DefaultModules and
+// events.Severity), there is no second list here. FromLegacy followed by events.Check is the
+// complete check; this function only reports the legacy field names.
+//
+// Original description: it validates an Event against the shared event schema constraints.
 // It checks all required fields, payload size limits, timestamp validity,
 // and severity/module enum membership.
 // Returns a slice of ValidationError for each violation found.
@@ -80,7 +74,7 @@ func ValidateEvent(e Event) []ValidationError {
 			Value:   "",
 			Message: "required field is empty",
 		})
-	} else if !ValidSeverities[e.Severity] {
+	} else if events.Severity(e.Severity).Rank() == 0 {
 		errs = append(errs, ValidationError{
 			Field:   "severity",
 			Value:   e.Severity,
@@ -95,11 +89,11 @@ func ValidateEvent(e Event) []ValidationError {
 			Value:   "",
 			Message: "required field is empty",
 		})
-	} else if !ValidModules[e.Module] {
+	} else if _, ok := events.DefaultModules[e.Module]; !ok {
 		errs = append(errs, ValidationError{
 			Field:   "module",
 			Value:   e.Module,
-			Message: "invalid module; must be one of: tlapix, earthworm, ebeecontrol, quack, correlation",
+			Message: "invalid module; must be one of: " + registeredModules(),
 		})
 	}
 
@@ -131,4 +125,13 @@ func ValidateEvent(e Event) []ValidationError {
 	}
 
 	return errs
+}
+
+func registeredModules() string {
+	names := make([]string, 0, len(events.DefaultModules))
+	for m := range events.DefaultModules {
+		names = append(names, m)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
