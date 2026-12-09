@@ -23,6 +23,17 @@ scripts/gen-events.sh           # buf lint, then regenerate shared/titanops-even
 scripts/gen-events.sh --check   # buf lint, then fail if the committed generated code differs
 ```
 
+Breaking changes against `main`:
+
+```bash
+scripts/check-events-breaking.sh          # buf breaking vs origin/main (or main), only once main has the v1 contract
+```
+
+The script skips (and says so) while the baseline branch does not contain the `schema_version` field, because the PR
+that introduced this contract replaced an unreleased draft in place. After that PR merges, every change is compared
+with `main` and a removed or renumbered field fails CI. When v0.1.0 is tagged, switch the baseline to the tag with
+`EVENTS_BREAKING_BASELINE=refs/tags/<tag>`.
+
 `--check` runs in CI (`events-codegen` job in `.github/workflows/ci.yml`). The `protoc-gen-go` version must match
 `google.golang.org/protobuf` in `shared/titanops-events/go.mod`.
 

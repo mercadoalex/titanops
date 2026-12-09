@@ -33,6 +33,16 @@ Each PR leaves `main` green. PRs 3a to 3d are independent of each other and can 
 `shared/titanops-events/v0.1.0` tag exists. Without the tag, a sibling repo can test against a local checkout with a
 `replace` directive, but cannot merge that.
 
+### Known limits of the v1 schema
+
+v1 has no numeric or unit fields. Measurements (tlapix risk scores, quack latency, earthworm heartbeat gaps) travel as
+strings in evidence attributes, at most 512 bytes each, with the unit in the key name (for example `gap_seconds`). F2.3
+must confirm, for each of tlapix, quack, earthworm and db-sensor-operator, that this fits before the
+`shared/titanops-events/v0.1.0` tag is cut. If it does not, add typed fields to v1 (additive) before the tag.
+
+`trust_level` and `source.module` on the wire are claims. F2.2 must call `events.ApplyIdentity` on every event from
+outside the core, with a test that an `internal` claim is replaced. Nothing authenticates a sender until F3.8.
+
 ### What can run offline here
 
 Everything in PRs 1, 2 and 4a: Go build, vet and tests use the local module cache. Code generation needs `buf` and

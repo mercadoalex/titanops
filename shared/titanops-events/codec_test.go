@@ -271,7 +271,7 @@ func TestParseThenValidateCatchesSpoofedContent(t *testing.T) {
 	e.Evidence[0].Attributes["note"] = "password=hunter22"
 	ce := CloudEvent{
 		SpecVersion: "1.0", ID: e.ID, Source: "/titanops/earthworm", Type: CloudEventType,
-		Time: e.Time.Format(time.RFC3339Nano), DataContentType: "application/json",
+		Time: e.Time.Format(time.RFC3339Nano), Subject: subjectString(e.Subject), DataContentType: "application/json",
 		Data:     CloudEventData{SchemaVersion: 1, EventType: e.Type, Severity: e.Severity, Source: e.Source, TrustLevel: e.TrustLevel, Subject: e.Subject, Evidence: e.Evidence, Labels: e.Labels},
 		Severity: string(e.Severity), TrustLevel: string(e.TrustLevel), Namespace: e.Subject.Namespace,
 	}

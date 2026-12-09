@@ -87,6 +87,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0 # buf breaking needs the main branch
 
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
@@ -101,3 +102,7 @@ jobs:
 
       - name: Lint the schema and check generated code
         run: scripts/gen-events.sh --check
+
+      - name: Check for breaking schema changes against main
+        # Skips while main lacks the v1 contract (the PR that introduced it); enforced after.
+        run: scripts/check-events-breaking.sh

@@ -6,14 +6,17 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // Limits. They bound the memory and the log volume one event can cause, and the
 // text that can later reach a human reader or a model. Changing a limit is a
 // schema decision: record it in docs/decisions.md.
 const (
-	MaxEncodedSize       = 64 * 1024 // bytes, for any encoded form and for the summed string fields
+	MaxEncodedSize       = 64 * 1024 // bytes, for the protobuf encoding of an event (checked with the real encoded size)
 	MaxEvidence          = 16
 	MaxAttributes        = 16 // per evidence item
 	MaxLabels            = 32
@@ -100,13 +103,50 @@ var (
 	reSnake     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	reLabelKey  = regexp.MustCompile(`^([a-z0-9]([-a-z0-9.]*[a-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
 	reLabelVal  = regexp.MustCompile(`^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$`)
-	secretKeys  = []string{"password", "passwd", "secret", "token", "apikey", "authorization", "credential", "privatekey", "cookie", "bearer"}
 	secretValue = []*regexp.Regexp{
 		regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
 		regexp.MustCompile(`(?i)\bbearer\s+[a-z0-9._~+/=-]{16,}`),
 		regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 		regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}`),
-		regexp.MustCompile(`(?i)(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S{4,}`),
+		regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|api[_-]?key)\s*[=:]\s*\S{4,}`),
+		// GitHub tokens: ghp_, gho_, ghu_, ghs_, ghr_ and fine-grained github_pat_.
+		regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`),
+		regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`),
+		// Other common token prefixes: Slack, GitLab, OpenAI-style sk-.
+		regexp.MustCompile(`\bxox[abposr]-[A-Za-z0-9-]{10,}`),
+		regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`),
+		regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{20,}`),
+		// A URL with user:password@host.
+		regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@`),
+		// An Authorization header value with a scheme ("Basic ...", "Digest ...").
+		regexp.MustCompile(`(?i)\bauthorization\s*[:=]\s*(basic|bearer|digest|negotiate|token)\s+\S{6,}`),
+		regexp.MustCompile(`(?i)\bpwd\s+is\s+\S+`),
+	}
+
+	// Key words matched anywhere in the key with separators removed. They are
+	// unlikely to be part of a harmless name.
+	secretKeySubstrings = []string{
+		"password", "passwd", "secret", "credential", "privatekey", "apikey", "authorization",
+		"accesskey", "authtoken", "accesstoken", "apitoken", "refreshtoken", "bearertoken",
+	}
+	// Key words matched as a whole snake/kebab/dot/camel segment, so that token_count
+	// and tokens_per_second are accepted but api_token and auth are not.
+	secretKeySegments = map[string]bool{
+		"token": true, "tokens": true, "pwd": true, "auth": true, "cookie": true, "cookies": true,
+		"bearer": true, "passphrase": true,
+	}
+	// A segment after a secret segment that shows the key is a measurement or a
+	// status, not a credential (token_count, tokens_per_second, auth_failures).
+	benignAfterSecret = map[string]bool{
+		"count": true, "counts": true, "total": true, "limit": true, "max": true, "min": true,
+		"per": true, "rate": true, "size": true, "length": true, "len": true, "usage": true,
+		"ttl": true, "age": true, "failures": true, "failure": true, "errors": true, "error": true,
+		"attempts": true, "status": true, "result": true, "type": true, "method": true,
+	}
+	// "key" alone is a credential only bare or after one of these words.
+	keyPrefixes = map[string]bool{
+		"api": true, "private": true, "secret": true, "access": true, "ssh": true, "signing": true,
+		"encryption": true, "master": true, "auth": true, "session": true,
 	}
 )
 
@@ -148,16 +188,33 @@ func (c *collector) pattern(field, s string, re *regexp.Regexp, maxLen int, what
 	}
 }
 
+// hasControl reports control and format characters: C0 and C1 controls (including
+// U+0085), DEL, line and paragraph separators (U+2028, U+2029) and every Unicode
+// format character (category Cf), which covers zero-width characters and the bidi
+// controls U+202A to U+202E and U+2066 to U+2069. Text that reaches a log, an operator
+// UI or a model must not carry them. The cost is that a zero-width joiner in an emoji
+// sequence is rejected too.
 func hasControl(s string) bool {
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return true
 		}
 	}
 	return false
 }
 
+// stripFormat removes format characters, so that "pass\u200bword" is screened as "password".
+func stripFormat(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func looksLikeSecret(s string) bool {
+	s = stripFormat(s)
 	for _, re := range secretValue {
 		if re.MatchString(s) {
 			return true
@@ -166,10 +223,52 @@ func looksLikeSecret(s string) bool {
 	return false
 }
 
+// keySegments splits a key on _ - . / and on lower-to-upper camel case boundaries.
+func keySegments(k string) []string {
+	var segs []string
+	var cur []rune
+	flush := func() {
+		if len(cur) > 0 {
+			segs = append(segs, strings.ToLower(string(cur)))
+			cur = cur[:0]
+		}
+	}
+	var prev rune
+	for _, r := range stripFormat(k) {
+		switch {
+		case r == '_' || r == '-' || r == '.' || r == '/' || unicode.IsSpace(r):
+			flush()
+		case unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)):
+			flush()
+			cur = append(cur, r)
+		default:
+			cur = append(cur, r)
+		}
+		prev = r
+	}
+	flush()
+	return segs
+}
+
+// secretKey reports whether a key name suggests a credential. It is a best-effort
+// screen on whole segments, not substrings, to avoid rejecting token_count.
 func secretKey(k string) bool {
-	n := strings.NewReplacer("_", "", "-", "", ".", "", "/", "").Replace(strings.ToLower(k))
-	for _, w := range secretKeys {
-		if strings.Contains(n, w) {
+	segs := keySegments(k)
+	joined := strings.Join(segs, "")
+	for _, w := range secretKeySubstrings {
+		if strings.Contains(joined, w) {
+			return true
+		}
+	}
+	for i, s := range segs {
+		next := ""
+		if i+1 < len(segs) {
+			next = segs[i+1]
+		}
+		if secretKeySegments[s] && !benignAfterSecret[next] {
+			return true
+		}
+		if s == "key" && (len(segs) == 1 || (i > 0 && keyPrefixes[segs[i-1]])) {
 			return true
 		}
 	}
@@ -205,6 +304,8 @@ func Validate(e Event, opts Options) []Violation {
 	switch {
 	case e.Time.IsZero():
 		c.add("time", CodeRequired, "required")
+	case e.Time.UTC().Year() < 1 || e.Time.UTC().Year() > 9999:
+		c.add("time", CodeInvalidFormat, "year must be between 0001 and 9999")
 	case e.Time.After(now.Add(skew)):
 		c.add("time", CodeTimeSkew, fmt.Sprintf("more than %s in the future", skew))
 	case e.Time.Before(now.Add(-maxAge)):
@@ -279,8 +380,8 @@ func Validate(e Event, opts Options) []Violation {
 		}
 	}
 
-	if n := approxSize(e); n > MaxEncodedSize {
-		c.add("event", CodeTooLarge, fmt.Sprintf("fields add up to more than %d bytes", MaxEncodedSize))
+	if n := encodedSize(e); n > MaxEncodedSize {
+		c.add("event", CodeTooLarge, fmt.Sprintf("encodes to more than %d bytes", MaxEncodedSize))
 	}
 	return c.v
 }
@@ -316,9 +417,9 @@ func validateSubject(c *collector, s Subject) {
 var reSafeName = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,64}$`)
 
 // safeName makes an untrusted map key safe to put in a field path in an error. Keys
-// that are not plain identifiers are not echoed.
+// that are not plain identifiers, or that look like a credential, are not echoed.
 func safeName(k string) string {
-	if reSafeName.MatchString(k) {
+	if reSafeName.MatchString(k) && !looksLikeSecret(k) {
 		return k
 	}
 	return "<invalid key>"
@@ -333,18 +434,16 @@ func sortedKeys(m map[string]string) []string {
 	return ks
 }
 
-func approxSize(e Event) int {
-	n := len(e.ID) + len(e.Type) + len(e.Source.Module) + len(e.Source.Instance) +
-		len(e.Subject.Namespace) + len(e.Subject.Node) + len(e.Subject.Pod) +
-		len(e.Subject.ResourceKind) + len(e.Subject.ResourceName)
+// encodedSize is the size of the protobuf encoding. It returns 0 when a count limit is
+// already exceeded, because Validate reports that and the event is rejected anyway.
+func encodedSize(e Event) int {
+	if len(e.Evidence) > MaxEvidence || len(e.Labels) > MaxLabels {
+		return 0
+	}
 	for _, ev := range e.Evidence {
-		n += len(ev.Kind) + len(ev.Summary)
-		for k, v := range ev.Attributes {
-			n += len(k) + len(v)
+		if len(ev.Attributes) > MaxAttributes {
+			return 0
 		}
 	}
-	for k, v := range e.Labels {
-		n += len(k) + len(v)
-	}
-	return n
+	return proto.Size(ToProto(e))
 }

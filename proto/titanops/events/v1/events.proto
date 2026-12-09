@@ -14,6 +14,16 @@
 //     net, not a guarantee.
 //   - Do not remove or renumber fields. Use `reserved`. A breaking change gets a
 //     new package (titanops.events.v2) and a new CloudEvents type.
+//
+// History: this file is the first real v1 contract. An earlier draft in the same
+// package (payload-carrying Event, Module enum, CorrelatedIncident, AutoAction)
+// was never released, never tagged and has no consumer: nothing in this
+// repository, and no module repository, used its generated types. It was
+// replaced in place, so field numbers 1 to 10 of Event were reused with other
+// types. The numbers cannot be reserved because the new schema uses them; the
+// retired field names are reserved in Event. From this version on, `buf breaking`
+// (scripts/check-events-breaking.sh, CI job events-codegen) enforces the rules
+// above against main.
 syntax = "proto3";
 
 package titanops.events.v1;
@@ -84,6 +94,10 @@ message Evidence {
 
 // Event is the neutral event all modules emit.
 message Event {
+  // Names used by the unreleased draft (see the header). Numbers 1 to 10 are in
+  // use by the fields below, so only the names that are not reused are reserved.
+  reserved "namespace", "timestamp", "module", "event_type", "payload", "node", "pod";
+
   // Schema version of this message. Must be 1 for this package.
   uint32 schema_version = 1;
   // UUID (version 4 or 7). Receivers use it for idempotency.
