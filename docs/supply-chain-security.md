@@ -100,8 +100,12 @@ falsa: gitleaks la reporta.
 ## DCO
 
 `scripts/check-dco.sh BASE HEAD` revisa cada commit que no sea de merge. Falla si no hay un trailer
-`Signed-off-by: Nombre <correo>` cuyo correo coincida con el del autor o el del committer. Se omiten los autores que
-coinciden con `DCO_EXEMPT_AUTHORS` (por defecto, cuentas `[bot]` de GitHub como Dependabot, que no firman). Para
+`Signed-off-by: Nombre <correo>` cuyo correo coincida con el del autor o el del committer. Se omiten los commits cuyo autor
+coincide con `DCO_EXEMPT_AUTHORS` **y** cuyo committer coincide con `DCO_EXEMPT_COMMITTERS`. Por defecto son los correos
+exactos de dependabot y renovate (`NNN+dependabot[bot]@users.noreply.github.com`) con `noreply@github.com` como
+committer, que es como GitHub registra esos commits. Un correo inventado como `evil[bot]@users.noreply.github.com` ya
+no se exime (hay una prueba). El correo del autor y del committer es texto libre en git: quien falsifique ambos
+exactamente sigue saltándose la comprobación, así que la revisión y la protección de rama siguen siendo el control. Para
 arreglar un PR: `git rebase --signoff origin/main` y `git push --force-with-lease`. Al firmar, el contribuidor
 declara el [Developer Certificate of Origin](https://developercertificate.org/). El texto para `CONTRIBUTING.md`
 sigue pendiente.
@@ -112,7 +116,7 @@ Todas el 2026-12-09, en un sandbox, sobre la rama `ci/supply-chain-hardening`.
 
 | Comprobación | Resultado |
 |---|---|
-| `scripts/tests/test_scripts.py` (19 pruebas) y `scripts/tests/test-check-dco.sh` (8 casos) | Pasan |
+| `scripts/tests/test_scripts.py` (21 pruebas), `scripts/tests/test-check-dco.sh` (12 casos) y `scripts/tests/test-install-verified.sh` (7 casos) | Pasan |
 | `govulncheck` v1.10.0 con Go 1.26.12 sobre los 15 módulos | 5 hallazgos alcanzables, todos con excepción. Con las excepciones vacías el gate sale con código 1 |
 | `npm audit` sobre el lockfile corregido | 1 `high` (vite), con excepción. 7 antes de la corrección |
 | `go-licenses` con la lista permitida, 15 módulos | Pasa |
@@ -131,6 +135,8 @@ Todas el 2026-12-09, en un sandbox, sobre la rama `ci/supply-chain-hardening`.
 - **`cargo audit` y `cargo deny`:** este repositorio no tiene Rust. `vuln_gate.py` ya acepta la salida JSON de `cargo audit`; los repositorios de Rust lo conectan.
 - **Los otros repositorios** (earthworm, tlapix, ebeecontrol, quack, OllinAI-, db-sensor-operator) reciben su propio PR.
 - **Vulnerabilidades en código que no se llama** no bloquean en `govulncheck` (decisión de la herramienta). Aparecen como informativas en su salida de texto, no en este gate.
+- **Las releases no dependen del escaneo.** Una release o tag creada con `main` en rojo se publica igual. La única barrera es la protección de rama (checks obligatorios), que es un ajuste del repositorio.
+- **Las excepciones se indexan por id de hallazgo y herramienta**, no por paquete. Una excepción escrita para una dependencia de desarrollo cubre también el mismo id si aparece en una de producción. Nombra el paquete en `reason` y revisa las entradas cuando cambien las dependencias.
 - **Hacer obligatorios los checks** requiere activar protección de rama en GitHub. Eso no se puede hacer desde el repositorio.
 - **Imágenes de contenedor y chart de Helm:** no hay escaneo de imágenes ni de manifiestos más allá de `check-chart-rbac.sh`.
 
@@ -140,7 +146,7 @@ Copiar tal cual (no mencionan titanops salvo el prefijo de módulo propio, ajust
 
 - `scripts/vuln_gate.py`, `scripts/install-verified.sh`, `scripts/check-dco.sh`, `scripts/check-npm-licenses.py`
 - `scripts/go-modules.sh`, `scripts/govulncheck-all.sh`, `scripts/go-licenses-all.sh`
-- `scripts/tests/test_scripts.py`, `scripts/tests/test-check-dco.sh`
+- `scripts/tests/test_scripts.py`, `scripts/tests/test-check-dco.sh`, `scripts/tests/test-install-verified.sh`
 - `.github/license-allowlist.txt`, `.github/security-exceptions.yml` (vaciar las entradas y dejar `exceptions: []`)
 - `.gitleaks.toml` (quitar la regla del vector de prueba)
 - `.github/workflows/supply-chain.yml` como estructura: quitar los jobs que no apliquen y ajustar la ruta del lockfile de npm
