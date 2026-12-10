@@ -110,13 +110,17 @@ paths:
       summary: Platform information
       description: |
         Legacy equivalent `GET /api/info`. The gateway answers `503` (`not_ready`) until the process that runs it
-        provides the data with `SetInfoProvider`. `cmd/titanops` does not do that yet, so against the real binary
-        this route answers `503` until it is wired (follow-up outside `gateway/`).
+        provides the data with `SetInfoProvider`. `cmd/titanops` does that since PR 4b-3, so the real binary serves
+        the same values as `/api/info`.
       x-status: built-legacy
       x-required-scopes: ["health:read"]
       responses:
         "200":
           description: Platform information.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlatformInfo" }
@@ -140,6 +144,10 @@ paths:
       responses:
         "200":
           description: Module health.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleHealthList" }
@@ -184,6 +192,10 @@ paths:
       responses:
         "200":
           description: A page of incidents.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/IncidentPage" }
@@ -204,6 +216,10 @@ paths:
       responses:
         "200":
           description: The incident.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Incident" }
@@ -246,6 +262,10 @@ paths:
       responses:
         "200":
           description: A page of actions.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ActionPage" }
@@ -274,6 +294,9 @@ paths:
         "201":
           description: The proposed action.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
@@ -304,6 +327,9 @@ paths:
         "200":
           description: The action.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
@@ -330,6 +356,9 @@ paths:
         "200":
           description: Explainability details.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
@@ -367,6 +396,9 @@ paths:
         "200":
           description: The updated action.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
@@ -404,6 +436,9 @@ paths:
         "200":
           description: The updated action.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
@@ -441,6 +476,9 @@ paths:
         "200":
           description: The action, in state `reverted`.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
@@ -475,6 +513,9 @@ paths:
         "200":
           description: The module state.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
             application/json:
@@ -507,6 +548,9 @@ paths:
         "200":
           description: The module state.
           headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
           content:
             application/json:
@@ -547,6 +591,10 @@ paths:
       responses:
         "200":
           description: A page of audit entries.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditEntryPage" }
@@ -565,6 +613,10 @@ paths:
       responses:
         "200":
           description: Recent deployments and DORA metrics.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OllinAISummary" }
@@ -610,6 +662,10 @@ paths:
       responses:
         "200":
           description: A page of events.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventPage" }
@@ -636,6 +692,10 @@ paths:
       responses:
         "200":
           description: The event.
+          headers:
+            RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+            RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+            RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Event" }
@@ -673,17 +733,17 @@ components:
       description: Seconds to wait before retrying.
       schema: { type: integer, minimum: 0 }
     RateLimitLimit:
-      description: "⚪ Planned header name (draft). Requests allowed in the window."
-      schema: { type: integer }
-      x-status: planned
+      description: Capacity of the per-identity token bucket (the burst). Sent on every authenticated `/v1` response when rate limiting is enabled.
+      schema: { type: integer, minimum: 1 }
+      x-status: built
     RateLimitRemaining:
-      description: "⚪ Planned header name (draft). Requests left in the window."
-      schema: { type: integer }
-      x-status: planned
+      description: Whole tokens left in the per-identity bucket after this request.
+      schema: { type: integer, minimum: 0 }
+      x-status: built
     RateLimitReset:
-      description: "⚪ Planned header name (draft). Seconds until the window resets."
-      schema: { type: integer }
-      x-status: planned
+      description: Seconds until the per-identity bucket is full again.
+      schema: { type: integer, minimum: 0 }
+      x-status: built
   parameters:
     PageSize:
       name: page_size
@@ -752,6 +812,10 @@ components:
   responses:
     BadRequest:
       description: Malformed or invalid input. Codes include `validation_failed`, `invalid_id`, `invalid_cursor`, `malformed_body`, `unknown_field`.
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -764,47 +828,83 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Forbidden:
-      description: Valid token without the required scope (`insufficient_scope`).
+      description: "Valid token without the required scope (`insufficient_scope`). A denied write also adds an audit entry with outcome `denied`."
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     NotFound:
       description: Unknown resource (`not_found`).
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     NotImplemented:
       description: "The route is planned (`x-status: planned`) and not implemented (`not_implemented`). It is answered after authentication and the scope check, with no data."
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
       description: State conflict or idempotency key reuse (`state_conflict`, `idempotency_key_reuse`).
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     PreconditionFailed:
       description: "`If-Match` did not match the current resource (`precondition_failed`)."
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     PreconditionRequired:
       description: "`If-Match` is required (`precondition_required`)."
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     TooLarge:
       description: Body over the limit, 16 KiB by default (`body_too_large`).
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Unprocessable:
       description: Well-formed but not acceptable, for example an expired action (`semantic_error`, `action_expired`).
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     UnsupportedMediaType:
       description: A body was sent with a media type other than `application/json` (`unsupported_media_type`).
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -828,11 +928,15 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     InternalError:
       description: Unexpected failure (`internal_error`). The detail never describes the cause.
+      headers:
+        RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
+        RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
+        RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     RateLimited:
-      description: Over a rate limit (`rate_limited`). `/v1` answers 429 with `Retry-After` as problem+json. The `RateLimit-*` headers are not sent yet (⚪ planned).
+      description: Over a rate limit (`rate_limited`). `/v1` answers 429 with `Retry-After` as problem+json. The `RateLimit-*` headers are sent when the identity bucket is the one that limited the call (`Remaining` is 0). An IP or failed-auth limit happens before authentication and sends only `Retry-After`.
       headers:
         Retry-After: { $ref: "#/components/headers/RetryAfter" }
         RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
@@ -1014,9 +1118,10 @@ components:
       type: string
       x-open-enum: true
       description: |
-        Today: `success`, `failed`, `rejected`, `paused`, plus `approved` and `resumed` in audit entries. After F4 the state machine adds `proposed`, `approved`,
+        Today: `success`, `failed`, `rejected`, `paused`, plus `approved`, `resumed` and `denied` in audit entries. `denied` is
+        a write that an authenticated caller made without the required scope (`403`). After F4 the state machine adds `proposed`, `approved`,
         `expired`, `executing`, `skipped`, `reverted`.
-      enum: [success, failed, rejected, paused, resumed, proposed, approved, expired, executing, skipped, reverted]
+      enum: [success, failed, rejected, paused, resumed, denied, proposed, approved, expired, executing, skipped, reverted]
     ReasoningChain:
       type: object
       required: [observation, analysis, action]
@@ -1138,7 +1243,9 @@ components:
           description: "⚪ Planned."
         request_id:
           allOf: [{ $ref: "#/components/schemas/Uuid" }]
-          description: "⚪ Planned."
+          description: |
+            Same id as `X-Request-Id` and `Problem.request_id`. Present only on entries the gateway records for a denied write
+            (`outcome: denied`). Entries from successful writes and from the actuator do not carry it yet.
         trigger_event_id:
           allOf: [{ $ref: "#/components/schemas/Uuid" }]
           description: "⚪ Planned."

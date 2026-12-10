@@ -112,10 +112,35 @@ func (rt v1Route) secured(g *Gateway) http.Handler {
 	case rt.Public:
 	case rt.Planned:
 		h = g.auth.requireScope("", h)
+	case rt.Method == http.MethodPost:
+		h = g.auth.requireScopeAudited(rt.Scope, rt.auditDenied(g), h)
 	default:
 		h = g.auth.requireScope(rt.Scope, h)
 	}
 	return h
+}
+
+// auditDenied returns the function that records a write denied for lack of scope. The
+// action type is the verb the success entries use (approve, reject, pause, resume). The
+// module comes from the path or from the action the path names. When neither is known
+// it is "gateway", because the spec requires a module id on every entry.
+func (rt v1Route) auditDenied(g *Gateway) func(http.ResponseWriter, *http.Request, Identity) {
+	verb := rt.Scope[strings.IndexByte(rt.Scope, ':')+1:]
+	return func(w http.ResponseWriter, r *http.Request, id Identity) {
+		module := r.PathValue("module_id")
+		if !moduleIDRe.MatchString(module) {
+			module = ""
+			if aid := r.PathValue("action_id"); actionIDRe.MatchString(aid) {
+				if act, ok := g.actions.Get(r.Context(), aid); ok && moduleIDRe.MatchString(act.Module) {
+					module = act.Module
+				}
+			}
+		}
+		if module == "" {
+			module = "gateway"
+		}
+		g.audit.RecordDenied(r.Context(), id.ID, rt.Scope, verb, module, w.Header().Get(requestIDHeader))
+	}
 }
 
 // routeGroup is the routes that share one path and differ by method.
@@ -468,6 +493,7 @@ type v1AuditEntry struct {
 	Reasoning    string    `json:"reasoning"`
 	Outcome      string    `json:"outcome"`
 	Identity     string    `json:"identity,omitempty"`
+	RequestID    string    `json:"request_id,omitempty"`
 }
 
 type v1Deployment struct {
@@ -838,7 +864,7 @@ func (g *Gateway) v1ListAudit(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row{i, v1AuditEntry{
 			Time: utc(e.Timestamp), Module: e.Module, ActionType: e.ActionType,
 			TriggerEvent: e.TriggerEvent, Confidence: confidencePercent(e.Confidence),
-			Reasoning: e.Reasoning, Outcome: e.Outcome, Identity: e.OperatorID,
+			Reasoning: e.Reasoning, Outcome: e.Outcome, Identity: e.OperatorID, RequestID: e.RequestID,
 		}})
 	}
 	// Ties keep the order they were recorded in (sequence ascending), in both directions.

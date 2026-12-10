@@ -53,6 +53,28 @@ func (s *AuditStore) RecordOverride(_ context.Context, req OverrideRequest, outc
 	s.entries = append(s.entries, entry)
 }
 
+// OutcomeDenied is the outcome of a write that an authenticated caller was not allowed to make.
+const OutcomeDenied = "denied"
+
+// RecordDenied records a write denied for lack of scope (docs/api-standard.md section 15).
+// identity is the token id from the configuration. It is never the token. scope is the
+// scope the route needs, action the route's operation id, module the module the route
+// targets or "".
+func (s *AuditStore) RecordDenied(_ context.Context, identity, scope, action, module, requestID string) {
+	entry := AuditEntry{
+		Timestamp:  time.Now().UTC(),
+		Module:     module,
+		ActionType: action,
+		Reasoning:  "denied: missing scope " + scope,
+		Outcome:    OutcomeDenied,
+		OperatorID: identity,
+		RequestID:  requestID,
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entry)
+}
+
 // Query returns audit entries matching the given filter.
 func (s *AuditStore) Query(_ context.Context, filter AuditFilter) []AuditEntry {
 	s.mu.RLock()
