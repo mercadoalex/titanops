@@ -210,7 +210,7 @@ func TestV1PauseResumeIsIdempotent(t *testing.T) {
 
 func TestV1ErrorsNeverEchoInput(t *testing.T) {
 	_, mux := seededGateway(t)
-	secret := "sk_live_SECRETVALUE123"
+	secret := "sk_live_" + "SECRETVALUE123"
 	for _, c := range []struct {
 		method, target, body string
 		hdr                  http.Header

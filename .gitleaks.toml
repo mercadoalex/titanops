@@ -19,3 +19,10 @@ condition = "AND"
 paths = ['''correlation/ingest_test\.go$''']
 regexTarget = "match"
 regexes = ['''token=abcd1234efgh''']
+
+[[allowlists]]
+description = "Fake secret-looking value that the gateway v1 test sends to prove errors never echo input (test fixture, not a credential)"
+condition = "AND"
+paths = ['''gateway/v1_test\.go$''']
+regexTarget = "match"
+regexes = ['''sk_live_SECRETVALUE123''']
