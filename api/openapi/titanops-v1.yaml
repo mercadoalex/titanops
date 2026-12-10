@@ -1,17 +1,25 @@
 openapi: 3.1.0
 info:
   title: TitanOps Gateway API
-  version: 0.1.0-draft
-  summary: Proposed /v1 shape of the TitanOps gateway API.
+  version: 0.2.0-draft
+  summary: /v1 shape of the TitanOps gateway API, provisional.
   description: |
-    **Status: proposal (F2.4a). The gateway does not serve any `/v1` route yet.** Today it serves `/api/*`
-    (see `docs/api-standard.md`, section 13, for the mapping). This file describes the routes in the `/v1`
-    shape so that F2.4b (gateway) and F2.4c (TypeScript client) have one source.
+    **Status: provisional (owner accepted the proposals as provisional on 2026-12-10, decisions A14 to A16 stay
+    Proposed).** F2.4b PR 4b-1 serves every `built-legacy` operation under `/v1` (🟡 built, in-memory stores, not run
+    on a cluster). The legacy `/api/*` routes keep working as deprecated aliases (see `docs/api-standard.md`, section 13).
+    A conformance test in `gateway/` (`openapi_conformance_test.go`) compares this file with the code.
 
     Status labels used in `x-status` on each operation:
 
-    * `built-legacy`: an equivalent route exists today under `/api/*` (🟡 built, in-memory stores, not run on a cluster). The `/v1` path itself is not implemented.
-    * `planned`: no equivalent exists today (⚪ planned). Do not generate a client that presents these as working.
+    * `built-legacy`: served under `/v1` by the gateway (🟡 built) and also under its legacy `/api/*` path.
+    * `planned`: no implementation exists (⚪ planned). The route answers `501` with the problem code `not_implemented`
+      after authentication and the scope check. Do not generate a client that presents these as working.
+
+    Not enforced yet (PR 4b-2, marked `x-status: planned` on the parameter): `page_size` and `cursor` (rejected with
+    `400`, so a list returns every match, with no `next_cursor`), `Idempotency-Key` and `If-Match` (accepted and
+    ignored, so they are optional for now). The sole `x-status` of an operation covers the route, not these parts.
+
+    Status codes `405`, `414`, `500` and `503` can come from any route and are listed once in `x-global-responses`.
 
     Rules (error model, pagination, idempotency, scopes) are in `docs/api-standard.md`. Where this file
     and the document disagree, fix the file and the document in the same change.
@@ -21,6 +29,11 @@ info:
   license:
     name: Apache-2.0
     identifier: Apache-2.0
+x-global-responses:
+  "405": { $ref: "#/components/responses/MethodNotAllowed" }
+  "414": { $ref: "#/components/responses/UriTooLong" }
+  "500": { $ref: "#/components/responses/InternalError" }
+  "503": { $ref: "#/components/responses/ServiceUnavailable" }
 servers:
   - url: https://titanops.example.com
     description: Placeholder. The gateway is deployed per cluster.
@@ -62,6 +75,7 @@ paths:
           content:
             text/plain:
               schema: { type: string, const: ok }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /readyz:
     get:
       tags: [Operations]
@@ -81,12 +95,16 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/info:
     get:
       tags: [Health]
       operationId: getInfo
       summary: Platform information
-      description: Legacy equivalent `GET /api/info`.
+      description: |
+        Legacy equivalent `GET /api/info`. The gateway answers `503` (`not_ready`) until the process that runs it
+        provides the data with `SetInfoProvider`. `cmd/titanops` does not do that yet, so against the real binary
+        this route answers `503` until it is wired (follow-up outside `gateway/`).
       x-status: built-legacy
       x-required-scopes: ["health:read"]
       responses:
@@ -95,6 +113,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PlatformInfo" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -105,7 +125,9 @@ paths:
       summary: Health of every module
       description: |
         Legacy equivalents `GET /api/modules/health` (an object keyed by module id, from the kernel) and
-        `GET /api/health` (a seeded list with different state words). `/v1` has one route.
+        `GET /api/health` (a seeded list with different state words). `/v1` has one route. The gateway serves it from its
+        own health store, which is **seeded** (all modules `healthy`): legacy `operational` becomes `healthy` and
+        `unavailable` becomes `unhealthy`, `since` becomes `last_check`. Kernel-derived health is not wired in yet.
       x-status: built-legacy
       x-required-scopes: ["health:read"]
       responses:
@@ -114,6 +136,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleHealthList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -182,6 +205,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/actions:
     get:
       tags: [Actions]
@@ -252,8 +276,10 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/actions/{action_id}:
     get:
       tags: [Actions]
@@ -281,6 +307,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/actions/{action_id}/explanation:
     get:
       tags: [Actions]
@@ -308,6 +335,7 @@ paths:
       operationId: approveAction
       summary: Approve an action
       description: |
+        `reason` is validated and not stored yet (audit v2, F3.7).
         Legacy equivalent `POST /api/overrides` with `operation: approve`. The approver is the authenticated
         identity. A body `operator_id` no longer exists. 🟡 today this only changes in-memory state. After F4 it
         moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
@@ -339,6 +367,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "428": { $ref: "#/components/responses/PreconditionRequired" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -375,6 +404,7 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "422": { $ref: "#/components/responses/Unprocessable" }
         "428": { $ref: "#/components/responses/PreconditionRequired" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -412,12 +442,13 @@ paths:
         "422": { $ref: "#/components/responses/Unprocessable" }
         "428": { $ref: "#/components/responses/PreconditionRequired" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/modules/{module_id}/pause:
     post:
       tags: [Overrides]
       operationId: pauseModule
       summary: Pause autonomous actions of a module
-      description: "Legacy equivalent `POST /api/overrides` with `operation: pause`. Pausing a paused module is a no-op `200`."
+      description: "Legacy equivalent `POST /api/overrides` with `operation: pause`. Pausing a paused module is a no-op `200`. A module id that is not in the module registry (`events.DefaultModules`) is `404`; legacy accepted any id. `reason` is validated and not stored yet (audit v2, F3.7)."
       x-status: built-legacy
       x-required-scopes: ["modules:pause"]
       parameters:
@@ -442,6 +473,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/modules/{module_id}/resume:
     post:
@@ -473,6 +505,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/UnsupportedMediaType" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /v1/audit-entries:
     get:
@@ -523,6 +556,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OllinAISummary" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
@@ -573,6 +607,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/events/{event_id}:
     get:
       tags: [Planned-Events]
@@ -599,6 +634,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "429": { $ref: "#/components/responses/RateLimited" }
+        "501": { $ref: "#/components/responses/NotImplemented" }
 components:
   securitySchemes:
     bearerAuth:
@@ -640,24 +676,38 @@ components:
     PageSize:
       name: page_size
       in: query
-      description: Items per page. Out of range is `400`, not clamped.
+      description: |
+        Items per page. Out of range is `400`, not clamped. ⚪ Not served yet (PR 4b-2): until then any `page_size`
+        is rejected with `400` (`validation_failed`, field error code `not_supported`) and a list returns all matches.
+      x-status: planned
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
     Cursor:
       name: cursor
       in: query
-      description: Opaque, signed, bound to the filters of the request that produced it. Not valid after about 24 hours.
+      description: |
+        Opaque, signed, bound to the filters of the request that produced it. Not valid after about 24 hours.
+        ⚪ Not served yet (PR 4b-2): any `cursor` is rejected with `400` (`validation_failed`).
+      x-status: planned
       schema: { type: string, maxLength: 512 }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: true
-      description: A UUID or 16 to 64 characters from `[A-Za-z0-9_-]`. Stored per identity and route for 24 hours.
+      required: false
+      description: |
+        A UUID or 16 to 64 characters from `[A-Za-z0-9_-]`. Stored per identity and route for 24 hours.
+        ⚪ Not enforced yet (PR 4b-2): the gateway accepts and ignores it, so it is optional for now and a retry is
+        not replayed. It becomes required in 4b-2. Do not rely on it for safety until then.
+      x-status: planned
       schema: { type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]{16,64}$" }
     IfMatch:
       name: If-Match
       in: header
-      required: true
-      description: The `ETag` of the action the human reviewed. A mismatch is `412`, a missing header `428`.
+      required: false
+      description: |
+        The `ETag` of the action the human reviewed. A mismatch is `412`, a missing header `428`.
+        ⚪ Not enforced yet (PR 4b-2): the gateway serves no ETag, accepts and ignores this header, so it is optional
+        for now. It becomes required for approve in 4b-2.
+      x-status: planned
       schema: { type: string, maxLength: 128 }
     IncidentId:
       name: incident_id
@@ -698,6 +748,11 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    NotImplemented:
+      description: "The route is planned (`x-status: planned`) and not implemented (`not_implemented`). It is answered after authentication and the scope check, with no data."
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
       description: State conflict or idempotency key reuse (`state_conflict`, `idempotency_key_reuse`).
       content:
@@ -723,8 +778,36 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    UnsupportedMediaType:
+      description: A body was sent with a media type other than `application/json` (`unsupported_media_type`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    MethodNotAllowed:
+      description: The path exists but not for this method, or an `OPTIONS` request. There is no CORS (`method_not_allowed`). Carries `Allow`.
+      headers:
+        Allow:
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    UriTooLong:
+      description: The request URI is longer than 4096 bytes (`uri_too_long`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ServiceUnavailable:
+      description: Not ready, or the authenticator is not set and the gateway fails closed (`not_ready`, `auth_not_configured`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    InternalError:
+      description: Unexpected failure (`internal_error`). The detail never describes the cause.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     RateLimited:
-      description: Over a rate limit (`rate_limited`). 🟡 the gateway already answers 429 with `Retry-After`, as plain text today.
+      description: Over a rate limit (`rate_limited`). `/v1` answers 429 with `Retry-After` as problem+json. The `RateLimit-*` headers are not sent yet (⚪ planned).
       headers:
         Retry-After: { $ref: "#/components/headers/RetryAfter" }
         RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
@@ -748,7 +831,7 @@ components:
         code:
           type: string
           x-open-enum: true
-          description: Stable machine-readable code. New codes are additive.
+          description: Stable machine-readable code. New codes are additive. `not_implemented` (501) and `uri_too_long` (414) were added in 4b-1.
           enum:
             - unauthenticated
             - forbidden
@@ -773,6 +856,8 @@ components:
             - internal_error
             - not_ready
             - auth_not_configured
+            - not_implemented
+            - uri_too_long
         detail: { type: string, maxLength: 1000 }
         instance:
           type: string
@@ -821,12 +906,10 @@ components:
       type: integer
       minimum: 0
       maximum: 100
-      description: Plan target 0 to 100. Actions carry a float 0 to 1 today (see `ActionConfidence`).
-    ActionConfidence:
-      type: number
-      minimum: 0
-      maximum: 1
-      description: Today's `AutonomousAction.confidence`. Unit to be aligned with `Confidence` in F2.2 (open question).
+      description: |
+        Integer 0 to 100 on every `/v1` resource (incidents, actions, explanations, audit entries). The action store
+        keeps a float 0 to 1 and the gateway converts it only at the `/v1` edge: `round(value * 100)`, clamped to 0..100.
+        The legacy `/api/*` routes still return the 0 to 1 float.
     Severity:
       type: string
       x-open-enum: false
@@ -905,9 +988,9 @@ components:
       type: string
       x-open-enum: true
       description: |
-        Today: `success`, `failed`, `rejected`, `paused`. After F4 the state machine adds `proposed`, `approved`,
+        Today: `success`, `failed`, `rejected`, `paused`, plus `approved` and `resumed` in audit entries. After F4 the state machine adds `proposed`, `approved`,
         `expired`, `executing`, `skipped`, `reverted`.
-      enum: [success, failed, rejected, paused, proposed, approved, expired, executing, skipped, reverted]
+      enum: [success, failed, rejected, paused, resumed, proposed, approved, expired, executing, skipped, reverted]
     ReasoningChain:
       type: object
       required: [observation, analysis, action]
@@ -926,7 +1009,7 @@ components:
         id: { $ref: "#/components/schemas/ActionId" }
         module: { $ref: "#/components/schemas/ModuleId" }
         action_type: { type: string, maxLength: 64 }
-        confidence: { $ref: "#/components/schemas/ActionConfidence" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
         reasoning: { $ref: "#/components/schemas/ReasoningChain" }
         outcome: { $ref: "#/components/schemas/ActionOutcome" }
         time:
@@ -959,7 +1042,7 @@ components:
       properties:
         action_id: { $ref: "#/components/schemas/ActionId" }
         module: { $ref: "#/components/schemas/ModuleId" }
-        confidence: { $ref: "#/components/schemas/ActionConfidence" }
+        confidence: { $ref: "#/components/schemas/Confidence" }
         reasoning: { $ref: "#/components/schemas/ReasoningChain" }
         outcome: { $ref: "#/components/schemas/ActionOutcome" }
         timestamp: { $ref: "#/components/schemas/Timestamp" }
@@ -1013,7 +1096,7 @@ components:
         module: { $ref: "#/components/schemas/ModuleId" }
         action_type: { type: string, maxLength: 64 }
         trigger_event: { type: string, maxLength: 256 }
-        confidence: { type: number }
+        confidence: { $ref: "#/components/schemas/Confidence" }
         reasoning: { type: string, maxLength: 4096 }
         outcome: { $ref: "#/components/schemas/ActionOutcome" }
         identity:
@@ -1059,8 +1142,8 @@ components:
           type: array
           items: { type: string }
         time:
-          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
-          description: Today a free string named `timestamp`.
+          type: string
+          description: Today a free string named `timestamp`, passed through as stored (RFC 3339 expected, not enforced). F2.5 repairs the contract.
     DORAMetrics:
       type: object
       required: [deployment_frequency, lead_time_for_changes, change_failure_rate, mean_time_to_recovery, updated_at]
@@ -1069,7 +1152,7 @@ components:
         lead_time_for_changes: { type: number }
         change_failure_rate: { type: number }
         mean_time_to_recovery: { type: number }
-        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_at: { type: string, description: "Passed through as stored (RFC 3339 expected, not enforced). F2.5 repairs the contract." }
     OllinAISummary:
       type: object
       required: [recent_deployments]

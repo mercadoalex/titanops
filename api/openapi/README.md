@@ -1,7 +1,8 @@
 # OpenAPI description of the gateway
 
-[titanops-v1.yaml](titanops-v1.yaml) describes the **proposed `/v1` shape** of the gateway API (OpenAPI 3.1). The rules behind it are in
-[docs/api-standard.md](../../docs/api-standard.md). Status: ⚪ proposal (F2.4a). The gateway serves no `/v1` route yet. It serves `/api/*`.
+[titanops-v1.yaml](titanops-v1.yaml) describes the `/v1` shape of the gateway API (OpenAPI 3.1). The rules behind it are in
+[docs/api-standard.md](../../docs/api-standard.md). Status: **provisional** (owner accepted the proposals as provisional on 2026-12-10). Since F2.4b PR 4b-1 the
+gateway serves every `built-legacy` operation under `/v1` (🟡) and answers `501` on the `planned` ones. The legacy `/api/*` routes are deprecated aliases.
 
 Each operation carries two extensions:
 
@@ -24,4 +25,39 @@ A CI job should wait for a lockfile that passes the npm audit and license checks
 [supply-chain-security](../../docs/supply-chain-security.md), or for a release binary with a pinned SHA-256 in
 `scripts/install-verified.sh`.
 
-What the check does not do: it does not compare the file with the gateway code (F2.4b adds that), and it does not test examples.
+What the check does not do: it does not compare the file with the gateway code, and it does not test examples.
+
+## Conformance test (CI)
+
+`gateway/openapi_conformance_test.go` runs with `go test` in the CI build-and-test job. It loads this file and checks that:
+
+- the gateway route table and the patterns registered on the mux are exactly the paths of this file (plus the `/v1/` catch-all and the legacy aliases), with the
+  same operation ids, `x-status`, and `x-required-scopes`;
+- every `built-legacy` operation answers `200` and the real response validates against the response schema, as `{items}` envelopes where the spec says so;
+- missing and bad tokens give `401`, a viewer on a write route gives `403 insufficient_scope` naming the scope, and every status that comes back is documented;
+- every `planned` operation answers `501` (`not_implemented`) with a valid problem body and serves no data;
+- the error model (`400`, `404`, `405`, `413`, `414`, `415`, `429`, `503`) returns problems that validate against `Problem`, carry the request id, and send no CORS header;
+- mutation tests build a gateway with a guard removed (no authentication, no scope check, wrong scope, plain text errors, a missing or extra route) and assert that the checks fail.
+
+The test reads the file with `gopkg.in/yaml.v3` (already used elsewhere in the workspace) and a small JSON Schema checker in `gateway/openapi_schema_test.go`. It supports only the
+keywords this file uses and fails on any other, so it cannot skip a rule silently. [kin-openapi](https://github.com/getkin/kin-openapi) (MIT) was considered and not used: it adds a tree of
+transitive modules and a newer Go version than CI uses, and a supply-chain review for a check that needs a dozen keywords. The checker does not validate the OpenAPI document itself
+(that is the Redocly lint above) and does not cover `format` values other than `date-time`.
+
+## Where the code differs from the original proposal
+
+PR 4b-1 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.
+
+| Change | Why |
+|---|---|
+| `page_size`, `cursor`: marked `x-status: planned`. The gateway rejects them with `400` | Cursor pagination is PR 4b-2. Ignoring them would silently return more than the client asked for |
+| `Idempotency-Key`, `If-Match`: `required: false`, marked planned. Accepted and ignored | Idempotency and ETags are PR 4b-2. Making them required now would make approve, reject, pause and resume unusable |
+| `Confidence` is the integer 0 to 100 on actions, explanations and audit entries. `ActionConfidence` (0 to 1) is removed | The briefing for F2.4b fixed 0 to 100 for v1. The gateway converts the stored float only at the `/v1` edge |
+| `ActionOutcome` gains `resumed` | The audit trail records `resumed` |
+| `DeploymentRiskEntry.time` and `DORAMetrics.updated_at` are plain strings | The stored values are free strings. F2.5 repairs the OllinAI contract |
+| Problem codes `not_implemented` (501) and `uri_too_long` (414) added. New responses `NotImplemented`, `UnsupportedMediaType`, `MethodNotAllowed`, `UriTooLong`, `ServiceUnavailable`, `InternalError` | The code answers with them. `405`, `414`, `500` and `503` are listed once as `x-global-responses` |
+| `501` added to every planned operation, `415` to the POST operations, `400` to the three operations without parameters, `503` to `GET /v1/info` | Unknown query parameters are `400` on every route. `/v1/info` has no data source in the gateway package |
+| `/v1/modules/health` description says it serves the gateway's seeded health store | The kernel health aggregation lives in `cmd/titanops` |
+| `/v1/info` description says it answers `503` until `SetInfoProvider` is called | Same reason. Wiring it in `cmd/titanops` is a follow-up outside `gateway/` |
+| Pause and resume: a module id that is not in the registry is `404` | The standard says so. The legacy route accepted any id |
+| `reason` in the optional body is validated and not stored | The audit entry has no field for it until F3.7 |
