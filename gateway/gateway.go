@@ -2,7 +2,11 @@
 // REST endpoints for the dashboard and platform management.
 package gateway
 
-import "net/http"
+import (
+	"context"
+	"net/http"
+	"os"
+)
 
 // Gateway is the main struct that wires together all gateway components.
 type Gateway struct {
@@ -13,6 +17,9 @@ type Gateway struct {
 	correlations *CorrelationStore
 	ollinai      *OllinAIStore
 	auth         *Authenticator
+	info         func(context.Context) PlatformInfo
+	behindTLS    bool
+	patterns     []string
 }
 
 // NewGateway creates a new Gateway with initialized stores.
@@ -31,6 +38,7 @@ func NewGateway() *Gateway {
 		overrides:    overrides,
 		correlations: correlations,
 		ollinai:      ollinai,
+		behindTLS:    os.Getenv(EnvBehindTLSProxy) == "true",
 	}
 }
 
@@ -44,16 +52,41 @@ func (g *Gateway) Protect(min Role, h http.Handler) http.Handler {
 	return g.auth.Require(min, h)
 }
 
-// RegisterRoutes registers all API endpoint handlers on the given mux.
-// Reads need the viewer role; overrides need the operator role.
+// handle registers a route and records its pattern, so tests can compare the routes
+// of the mux with the OpenAPI file.
+func (g *Gateway) handle(mux *http.ServeMux, pattern string, h http.Handler) {
+	g.patterns = append(g.patterns, pattern)
+	mux.Handle(pattern, h)
+}
+
+// Patterns returns every mux pattern RegisterRoutes registered.
+func (g *Gateway) Patterns() []string { return append([]string(nil), g.patterns...) }
+
+// RegisterRoutes registers all API endpoint handlers on the given mux: the /v1 routes
+// (api/openapi/titanops-v1.yaml) and the legacy /api/* aliases.
+//
+// /v1 routes are authorized per scope (docs/gateway-auth.md maps roles to scopes) and
+// answer with application/problem+json. Planned routes answer 501. A /v1 path that is
+// not in the table answers 404. The legacy routes keep their roles, bodies and plain
+// text errors, and add Deprecation, Sunset and Link headers.
 func (g *Gateway) RegisterRoutes(mux *http.ServeMux) {
-	mux.Handle("/api/health", g.Protect(RoleViewer, http.HandlerFunc(g.handleHealth)))
-	mux.Handle("/api/actions", g.Protect(RoleViewer, http.HandlerFunc(g.handleActions)))
-	mux.Handle("/api/correlations", g.Protect(RoleViewer, http.HandlerFunc(g.handleCorrelations)))
-	mux.Handle("/api/overrides", g.Protect(RoleOperator, http.HandlerFunc(g.handleOverrides)))
-	mux.Handle("/api/audit", g.Protect(RoleViewer, http.HandlerFunc(g.handleAudit)))
-	mux.Handle("/api/explain/", g.Protect(RoleViewer, http.HandlerFunc(g.handleExplain)))
-	mux.Handle("/api/ollinai", g.Protect(RoleViewer, http.HandlerFunc(g.handleOllinAI)))
+	for _, gr := range v1Groups() {
+		g.handle(mux, gr.Path, gr.chain(g))
+	}
+	g.handle(mux, "/v1/", g.v1NotFound())
+
+	legacy := map[string]http.HandlerFunc{
+		"/api/health":       g.handleHealth,
+		"/api/actions":      g.handleActions,
+		"/api/correlations": g.handleCorrelations,
+		"/api/overrides":    g.handleOverrides,
+		"/api/audit":        g.handleAudit,
+		"/api/explain/":     g.handleExplain,
+		"/api/ollinai":      g.handleOllinAI,
+	}
+	for _, lr := range legacyRoutes {
+		g.handle(mux, lr.Path, g.legacyBase(lr.Successor, g.Protect(lr.Min, legacy[lr.Path])))
+	}
 }
 
 // Health returns the health store for direct access (e.g., from other services).
