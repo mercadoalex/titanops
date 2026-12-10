@@ -66,3 +66,11 @@
     The gateway refuses to start without tokens. Create a Secret with a JSON list of
     {"id","role","sha256"} entries and set gateway.auth.existingSecret (docs/gateway-auth.md).
 {{- end }}
+
+{{- if and .Values.gateway.enabled (not .Values.gateway.cursorKey.existingSecret) }}
+
+⚠  Gateway pagination is not configured.
+    GET /v1/incidents, /v1/actions and /v1/audit-entries answer 503 pagination_unavailable.
+    Create a Secret with a random key of at least 32 bytes and set gateway.cursorKey.existingSecret
+    (docs/gateway-auth.md).
+{{- end }}

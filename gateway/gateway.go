@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"sync"
 )
 
 // Gateway is the main struct that wires together all gateway components.
@@ -19,6 +20,9 @@ type Gateway struct {
 	auth         *Authenticator
 	info         func(context.Context) PlatformInfo
 	behindTLS    bool
+	cursors      *cursorCodec
+	idem         *idempotencyStore
+	decideMu     sync.Mutex // makes check-then-change of approve and reject atomic
 	patterns     []string
 }
 
@@ -39,6 +43,8 @@ func NewGateway() *Gateway {
 		correlations: correlations,
 		ollinai:      ollinai,
 		behindTLS:    os.Getenv(EnvBehindTLSProxy) == "true",
+		cursors:      cursorCodecFromEnv(os.Getenv),
+		idem:         newIdempotencyStore(idempotencyMaxEntries, idempotencyTTL),
 	}
 }
 

@@ -96,6 +96,15 @@ gateway:
   auth:
     existingSecret: ""
     secretKey: tokens.json
+  # Signing key of the pagination cursors (HMAC-SHA256, at least 32 bytes, for example
+  # `openssl rand -hex 32`). Create a Secret holding it and set existingSecret. The key must be
+  # the same on every replica, or a cursor from one pod is refused by another. Without it the
+  # gateway starts, and GET /v1/incidents, /v1/actions and /v1/audit-entries answer
+  # 503 pagination_unavailable (fail closed). Rotating the key invalidates open cursors,
+  # which clients recover from by starting again. See docs/gateway-auth.md.
+  cursorKey:
+    existingSecret: ""
+    secretKey: cursor-key
   # TLS on the gateway listener (minimum TLS 1.2). Set existingSecret to a kubernetes.io/tls
   # Secret (tls.crt, tls.key), for example one issued by cert-manager. Restart the pods to
   # pick up a renewed certificate. Without it the gateway serves plain HTTP and logs a

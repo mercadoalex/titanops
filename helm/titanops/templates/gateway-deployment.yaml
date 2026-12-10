@@ -44,6 +44,14 @@ spec:
             - name: TITANOPS_GATEWAY_TOKENS_FILE
               value: /etc/titanops/gateway-auth/{{ .Values.gateway.auth.secretKey }}
             {{- end }}
+            {{- if .Values.gateway.cursorKey.existingSecret }}
+            - name: TITANOPS_GATEWAY_CURSOR_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.gateway.cursorKey.existingSecret }}
+                  key: {{ .Values.gateway.cursorKey.secretKey }}
+                  optional: false
+            {{- end }}
             {{- with .Values.gateway.tls }}
             {{- if .existingSecret }}
             - name: TITANOPS_GATEWAY_TLS_CERT_FILE

@@ -229,6 +229,9 @@ func main() {
 	}
 	gwAuth.SetLimits(limits)
 	gw.SetAuthenticator(gwAuth)
+	if !gw.CursorKeyConfigured() {
+		log.Printf("WARNING: %s is unset or shorter than %d bytes. GET /v1/incidents, /v1/actions and /v1/audit-entries answer 503 pagination_unavailable until it is set.", gateway.EnvCursorKey, gateway.MinCursorKeyBytes)
+	}
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux

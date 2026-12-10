@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"mime"
@@ -94,12 +95,19 @@ func (rt v1Route) inner(g *Gateway) http.Handler {
 	})
 }
 
+// stateChanging reports whether the route is a built POST. Those need an Idempotency-Key.
+// Planned POST routes serve nothing yet, so they do not check it.
+func (rt v1Route) stateChanging() bool { return rt.Method == http.MethodPost && !rt.Planned }
+
 // secured is the route behind authentication and its scope check. A Public route has
 // neither. A Planned route needs a valid token and no scope: it serves nothing, so there
 // is nothing to authorize, and a scope that no token holds yet (actions:propose) must
 // not hide the documented 501.
 func (rt v1Route) secured(g *Gateway) http.Handler {
 	h := rt.inner(g)
+	if rt.stateChanging() {
+		h = g.idempotent(rt.Path, h)
+	}
 	switch {
 	case rt.Public:
 	case rt.Planned:
@@ -231,16 +239,6 @@ func (q *query) single(name string) (string, bool) {
 	}
 }
 
-// noPagination rejects page_size and cursor. Cursor pagination is PR 4b-2: until
-// then the gateway cannot honor them and refuses them instead of ignoring them.
-func (q *query) noPagination() {
-	for _, name := range []string{"page_size", "cursor"} {
-		if _, ok := q.vals[name]; ok {
-			q.fail(name, "not_supported", "pagination is not available yet")
-		}
-	}
-}
-
 func (q *query) timeValue(name string) (time.Time, bool) {
 	s, ok := q.single(name)
 	if !ok {
@@ -335,21 +333,31 @@ type decisionRequest struct {
 	Reason string `json:"reason"`
 }
 
-// readDecision reads the optional JSON body of a state-changing route. It enforces the
-// size limit (413), the media type (415), UTF-8, no unknown fields and no trailing data.
-// It reports whether the handler goes on.
-func readDecision(w http.ResponseWriter, r *http.Request) bool {
+// readBody reads the request body up to maxBodyBytes. It writes a 413 or 400 and
+// returns false on failure.
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if r.Body == nil || r.Body == http.NoBody {
-		return true
+		return nil, true
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
 			writeProblem(w, r, http.StatusRequestEntityTooLarge, CodeBodyTooLarge, "The request body is larger than 16384 bytes.")
-			return false
+			return nil, false
 		}
 		writeProblem(w, r, http.StatusBadRequest, CodeMalformedBody, "The request body could not be read.")
+		return nil, false
+	}
+	return raw, true
+}
+
+// readDecision reads the optional JSON body of a state-changing route. It enforces the
+// size limit (413), the media type (415), UTF-8, no unknown fields and no trailing data.
+// It reports whether the handler goes on.
+func readDecision(w http.ResponseWriter, r *http.Request) bool {
+	raw, ok := readBody(w, r)
+	if !ok {
 		return false
 	}
 	if len(raw) == 0 {
@@ -486,6 +494,22 @@ type items struct {
 	Items interface{} `json:"items"`
 }
 
+// pagedItems is the envelope of a paginated collection. next_cursor is absent on the last page.
+type pagedItems struct {
+	Items      interface{} `json:"items"`
+	NextCursor string      `json:"next_cursor,omitempty"`
+}
+
+// servePage writes the page of out that the request asks for. pos holds the position of
+// each item of out, in the same order.
+func servePage[T any](g *Gateway, w http.ResponseWriter, r *http.Request, route string, desc bool, p pageParams, out []T, pos []pageItem) {
+	start, end, next, ok := g.pageWindow(w, r, route, desc, p, pos)
+	if !ok {
+		return
+	}
+	writeV1JSON(w, http.StatusOK, pagedItems{Items: out[start:end], NextCursor: next})
+}
+
 func toV1Action(a AutonomousAction) v1Action {
 	return v1Action{
 		ID: a.ID, Module: a.Module, ActionType: a.ActionType,
@@ -536,8 +560,11 @@ func (g *Gateway) v1ModuleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
+	if !g.cursorsOrProblem(w, r) {
+		return
+	}
 	q := newQuery(r, "page_size", "cursor", "sort", "detected_after", "module", "min_confidence")
-	q.noPagination()
+	page := q.pageParams()
 	order := q.enum("sort", "-detected_at", "detected_at", "-detected_at", "confidence", "-confidence")
 	after, hasAfter := q.timeValue("detected_after")
 	mods := q.list("module", moduleIDRe)
@@ -584,7 +611,14 @@ func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
 		}
 		return less
 	})
-	writeV1JSON(w, http.StatusOK, items{out})
+	pos := make([]pageItem, len(out))
+	for i, in := range out {
+		pos[i] = pageItem{Key: int64(in.Confidence), ID: in.ID}
+		if order == "detected_at" || order == "-detected_at" {
+			pos[i].Key = in.DetectedAt.UnixNano()
+		}
+	}
+	servePage(g, w, r, "listIncidents", order[0] == '-', page, out, pos)
 }
 
 func anyShared(want, have []string) bool {
@@ -597,8 +631,11 @@ func anyShared(want, have []string) bool {
 }
 
 func (g *Gateway) v1ListActions(w http.ResponseWriter, r *http.Request) {
+	if !g.cursorsOrProblem(w, r) {
+		return
+	}
 	q := newQuery(r, "page_size", "cursor", "sort", "time_after", "module", "outcome")
-	q.noPagination()
+	page := q.pageParams()
 	order := q.enum("sort", "-time", "time", "-time")
 	after, hasAfter := q.timeValue("time_after")
 	mods := q.list("module", moduleIDRe)
@@ -630,7 +667,11 @@ func (g *Gateway) v1ListActions(w http.ResponseWriter, r *http.Request) {
 		}
 		return a.Time.Before(b.Time)
 	})
-	writeV1JSON(w, http.StatusOK, items{out})
+	pos := make([]pageItem, len(out))
+	for i, a := range out {
+		pos[i] = pageItem{Key: a.Time.UnixNano(), ID: a.ID}
+	}
+	servePage(g, w, r, "listActions", order == "-time", page, out, pos)
 }
 
 // actionID reads and validates the action_id path value. It writes the problem and
@@ -657,6 +698,12 @@ func (g *Gateway) v1Explanation(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, r, http.StatusNotFound, CodeNotFound, "The action does not exist.")
 		return
 	}
+	etag := actionETag(a)
+	if ifNoneMatchHit(r.Header.Get("If-None-Match"), etag) {
+		notModified(w, etag)
+		return
+	}
+	w.Header().Set("ETag", etag)
 	writeV1JSON(w, http.StatusOK, v1Explanation{
 		ActionID: a.ID, Module: a.Module, Confidence: confidencePercent(a.Confidence),
 		Reasoning: a.Reasoning, Outcome: a.Outcome, Timestamp: utc(a.Timestamp),
@@ -664,8 +711,11 @@ func (g *Gateway) v1Explanation(w http.ResponseWriter, r *http.Request) {
 }
 
 // decide runs approve or reject. The operator is the authenticated identity: the body has
-// no operator field. Idempotency-Key and If-Match are not enforced yet (PR 4b-2).
-func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, op func(context.Context, string, string) error) {
+// no operator field. The idempotency layer has already required Idempotency-Key. If-Match
+// is required for approve (428 when missing) and checked when present on reject, so
+// nobody decides on an action other than the one they read (412 on a mismatch). The check
+// and the change run under decideMu, so two requests with the same ETag cannot both pass.
+func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, requireIfMatch bool, op func(context.Context, string, string) error) {
 	if !newQuery(r).ok(w) {
 		return
 	}
@@ -681,21 +731,44 @@ func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, op func(context
 	if !readDecision(w, r) {
 		return
 	}
+	ifMatch := r.Header.Values("If-Match")
+	if len(ifMatch) > 1 || (len(ifMatch) == 1 && len(ifMatch[0]) > 128) {
+		writeProblem(w, r, http.StatusBadRequest, CodeValidationFailed, "The If-Match header is invalid.",
+			withFieldErrors([]FieldError{{Field: "If-Match", Code: "invalid_value", Detail: "must be present once and at most 128 characters"}}))
+		return
+	}
+
+	g.decideMu.Lock()
+	defer g.decideMu.Unlock()
+	cur, found := g.actions.Get(r.Context(), id)
+	if !found {
+		writeProblem(w, r, http.StatusNotFound, CodeNotFound, "The action does not exist.")
+		return
+	}
+	switch {
+	case len(ifMatch) == 0 && requireIfMatch:
+		writeProblem(w, r, http.StatusPreconditionRequired, CodePreconditionRequired, "The If-Match header with the ETag of the action is required.")
+		return
+	case len(ifMatch) == 1 && !ifMatchOK(ifMatch[0], actionETag(cur)):
+		writeProblem(w, r, http.StatusPreconditionFailed, CodePreconditionFailed, "The action changed since it was read. Read it again.")
+		return
+	}
 	if err := op(r.Context(), id, identity.ID); err != nil {
 		// The store error text is not returned: it quotes the id.
 		writeProblem(w, r, http.StatusNotFound, CodeNotFound, "The action does not exist.")
 		return
 	}
 	a, _ := g.actions.Get(r.Context(), id)
+	w.Header().Set("ETag", actionETag(a))
 	writeV1JSON(w, http.StatusOK, toV1Action(a))
 }
 
 func (g *Gateway) v1Approve(w http.ResponseWriter, r *http.Request) {
-	g.decide(w, r, g.overrides.ApproveAction)
+	g.decide(w, r, true, g.overrides.ApproveAction)
 }
 
 func (g *Gateway) v1Reject(w http.ResponseWriter, r *http.Request) {
-	g.decide(w, r, g.overrides.RejectAction)
+	g.decide(w, r, false, g.overrides.RejectAction)
 }
 
 // control runs pause or resume on a module.
@@ -737,8 +810,11 @@ func (g *Gateway) v1Resume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) v1ListAudit(w http.ResponseWriter, r *http.Request) {
+	if !g.cursorsOrProblem(w, r) {
+		return
+	}
 	q := newQuery(r, "page_size", "cursor", "sort", "time_after", "module", "action_type")
-	q.noPagination()
+	page := q.pageParams()
 	order := q.enum("sort", "-time", "time", "-time")
 	after, hasAfter := q.timeValue("time_after")
 	module, _ := q.text("module", moduleIDRe)
@@ -747,26 +823,38 @@ func (g *Gateway) v1ListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := []v1AuditEntry{}
-	for _, e := range g.audit.Query(r.Context(), AuditFilter{Module: module, ActionType: actionType}) {
+	// The audit store is append-only and entries have no id yet, so the position of an
+	// entry among the entries that match module and action_type (its sequence number)
+	// is its tie-break id. It is zero padded so that the text order is the numeric order.
+	type row struct {
+		seq   int
+		entry v1AuditEntry
+	}
+	var rows []row
+	for i, e := range g.audit.Query(r.Context(), AuditFilter{Module: module, ActionType: actionType}) {
 		if hasAfter && !e.Timestamp.After(after) {
 			continue
 		}
-		out = append(out, v1AuditEntry{
+		rows = append(rows, row{i, v1AuditEntry{
 			Time: utc(e.Timestamp), Module: e.Module, ActionType: e.ActionType,
 			TriggerEvent: e.TriggerEvent, Confidence: confidencePercent(e.Confidence),
 			Reasoning: e.Reasoning, Outcome: e.Outcome, Identity: e.OperatorID,
-		})
+		}})
 	}
-	// Audit entries have no id yet, so ties keep the order they were recorded in
-	// (newest last), reversed for a descending sort.
-	sort.SliceStable(out, func(i, j int) bool {
+	// Ties keep the order they were recorded in (sequence ascending), in both directions.
+	sort.SliceStable(rows, func(i, j int) bool {
 		if order == "-time" {
-			return out[i].Time.After(out[j].Time)
+			return rows[i].entry.Time.After(rows[j].entry.Time)
 		}
-		return out[i].Time.Before(out[j].Time)
+		return rows[i].entry.Time.Before(rows[j].entry.Time)
 	})
-	writeV1JSON(w, http.StatusOK, items{out})
+	out := make([]v1AuditEntry, len(rows))
+	pos := make([]pageItem, len(rows))
+	for i, rw := range rows {
+		out[i] = rw.entry
+		pos[i] = pageItem{Key: rw.entry.Time.UnixNano(), ID: fmt.Sprintf("%012d", rw.seq)}
+	}
+	servePage(g, w, r, "listAuditEntries", order == "-time", page, out, pos)
 }
 
 func (g *Gateway) v1OllinAI(w http.ResponseWriter, r *http.Request) {
