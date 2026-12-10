@@ -13,6 +13,12 @@ import (
 func genEvent() *rapid.Generator[Event] {
 	return rapid.Custom(func(t *rapid.T) Event {
 		str := func(label, pattern string) string { return rapid.StringMatching(pattern).Draw(t, label) }
+		// A random key can spell a credential word (kjwt, k_token, lcreds), which Validate
+		// rejects as possible_secret, so such keys are drawn again.
+		key := func(label, prefix, pattern string) string {
+			g := rapid.Map(rapid.StringMatching(pattern), func(s string) string { return prefix + s })
+			return g.Filter(func(k string) bool { return !secretKey(k) }).Draw(t, label)
+		}
 		e := Event{
 			SchemaVersion: SchemaVersion,
 			ID:            str("id", `[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}`),
@@ -34,7 +40,7 @@ func genEvent() *rapid.Generator[Event] {
 				ev.Attributes = map[string]string{}
 			}
 			for j := 0; j < na; j++ {
-				ev.Attributes["k"+str("ak", `[a-z0-9_]{0,10}`)] = str("av", `[A-Za-z0-9 ._-]{0,40}`)
+				ev.Attributes[key("ak", "k", `[a-z0-9_]{0,10}`)] = str("av", `[A-Za-z0-9 ._-]{0,40}`)
 			}
 			e.Evidence = append(e.Evidence, ev)
 		}
@@ -43,7 +49,7 @@ func genEvent() *rapid.Generator[Event] {
 			e.Labels = map[string]string{}
 		}
 		for j := 0; j < nl; j++ {
-			e.Labels["l"+str("lk", `[a-z0-9]{0,10}`)] = str("lv", `[A-Za-z0-9]{0,20}`)
+			e.Labels[key("lk", "l", `[a-z0-9]{0,10}`)] = str("lv", `[A-Za-z0-9]{0,20}`)
 		}
 		return e
 	})
