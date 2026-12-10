@@ -15,9 +15,16 @@ info:
     * `planned`: no implementation exists (⚪ planned). The route answers `501` with the problem code `not_implemented`
       after authentication and the scope check. Do not generate a client that presents these as working.
 
-    Not enforced yet (PR 4b-2, marked `x-status: planned` on the parameter): `page_size` and `cursor` (rejected with
-    `400`, so a list returns every match, with no `next_cursor`), `Idempotency-Key` and `If-Match` (accepted and
-    ignored, so they are optional for now). The sole `x-status` of an operation covers the route, not these parts.
+    Pagination, idempotency and conditional requests are served since F2.4b PR 4b-2 (🟡 built, in-memory):
+
+    * `page_size` and `cursor` on the three collections that exist (incidents, actions, audit entries). The cursor is
+      signed with a key from `TITANOPS_GATEWAY_CURSOR_KEY`. Without a valid key those three routes answer
+      `503 pagination_unavailable` (fail closed).
+    * `Idempotency-Key` is required on every built state-changing `POST` (approve, reject, pause, resume). The planned
+      `POST` routes (propose, undo) answer `501` and do not check it yet. Stored responses live in gateway memory:
+      they are lost on restart and are not shared across replicas.
+    * `ETag` is served by `GET /v1/actions/{action_id}/explanation` (the only built read of a single action) and by the
+      approve and reject responses. `If-Match` is required on approve and optional on reject.
 
     Status codes `405`, `414`, `500` and `503` can come from any route and are listed once in `x-global-responses`.
 
@@ -318,12 +325,16 @@ paths:
       x-required-scopes: ["actions:read"]
       parameters:
         - $ref: "#/components/parameters/ActionId"
+        - $ref: "#/components/parameters/IfNoneMatch"
       responses:
         "200":
           description: Explainability details.
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ActionExplanation" }
+        "304": { description: Not modified. }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -339,13 +350,14 @@ paths:
         Legacy equivalent `POST /api/overrides` with `operation: approve`. The approver is the authenticated
         identity. A body `operator_id` no longer exists. 🟡 today this only changes in-memory state. After F4 it
         moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
-        `If-Match` is required so that nobody approves something other than what they read.
+        `If-Match` is required (`428` when missing, `412` when it does not match the current `ETag`) so that nobody approves
+        something other than what they read.
       x-status: built-legacy
       x-required-scopes: ["actions:approve"]
       parameters:
         - $ref: "#/components/parameters/ActionId"
         - $ref: "#/components/parameters/IdempotencyKey"
-        - $ref: "#/components/parameters/IfMatch"
+        - $ref: "#/components/parameters/IfMatchRequired"
       requestBody:
         required: false
         content:
@@ -677,37 +689,50 @@ components:
       name: page_size
       in: query
       description: |
-        Items per page. Out of range is `400`, not clamped. ⚪ Not served yet (PR 4b-2): until then any `page_size`
-        is rejected with `400` (`validation_failed`, field error code `not_supported`) and a list returns all matches.
-      x-status: planned
+        Items per page. Out of range is `400` (`validation_failed`), not clamped.
       schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
     Cursor:
       name: cursor
       in: query
       description: |
-        Opaque, signed, bound to the filters of the request that produced it. Not valid after about 24 hours.
-        ⚪ Not served yet (PR 4b-2): any `cursor` is rejected with `400` (`validation_failed`).
-      x-status: planned
+        Opaque, signed, bound to the route, filters and sort of the request that produced it. Not valid after 24 hours.
+        A cursor that is malformed, forged, expired or used with other filters is `400 invalid_cursor`.
       schema: { type: string, maxLength: 512 }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      required: false
+      required: true
       description: |
-        A UUID or 16 to 64 characters from `[A-Za-z0-9_-]`. Stored per identity and route for 24 hours.
-        ⚪ Not enforced yet (PR 4b-2): the gateway accepts and ignores it, so it is optional for now and a retry is
-        not replayed. It becomes required in 4b-2. Do not rely on it for safety until then.
-      x-status: planned
+        A UUID or 16 to 64 characters from `[A-Za-z0-9_-]`, sent once. Missing or malformed is `400 validation_failed`.
+        The response is stored per identity for 24 hours. The same key with the same route, path, query, `If-Match`,
+        content type and body replays the stored response with `Idempotent-Replayed: true`. The same key with anything
+        else is `409 idempotency_key_reuse`. The same key while the first request runs is `409 state_conflict` with
+        `Retry-After: 1`. A `5xx` is not stored, a `4xx` is. The store is in gateway memory, holds at most 10000 keys
+        (the oldest finished entry is evicted first) and is lost on restart.
+        ⚪ Planned routes (propose, undo) list this header but answer `501` and do not check it yet.
       schema: { type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]{16,64}$" }
     IfMatch:
       name: If-Match
       in: header
       required: false
       description: |
-        The `ETag` of the action the human reviewed. A mismatch is `412`, a missing header `428`.
-        ⚪ Not enforced yet (PR 4b-2): the gateway serves no ETag, accepts and ignores this header, so it is optional
-        for now. It becomes required for approve in 4b-2.
-      x-status: planned
+        The `ETag` of the action the human reviewed. Optional here. When present, a mismatch is `412 precondition_failed`.
+        Strong comparison: a weak tag and `*` never match.
+      schema: { type: string, maxLength: 128 }
+    IfMatchRequired:
+      name: If-Match
+      in: header
+      required: true
+      description: |
+        The `ETag` of the action the human reviewed, from the explanation route or an earlier approve or reject
+        response. Missing is `428 precondition_required`, a mismatch is `412 precondition_failed`. Strong comparison:
+        a weak tag and `*` never match.
+      schema: { type: string, maxLength: 128 }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      required: false
+      description: An `ETag` the client holds. A match answers `304` with no body. Weak comparison. `*` matches any existing action.
       schema: { type: string, maxLength: 128 }
     IncidentId:
       name: incident_id
@@ -797,7 +822,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     ServiceUnavailable:
-      description: Not ready, or the authenticator is not set and the gateway fails closed (`not_ready`, `auth_not_configured`).
+      description: Not ready, no authenticator (`not_ready`, `auth_not_configured`), or no cursor key on a paginated route (`pagination_unavailable`, with `Retry-After`). The gateway fails closed.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -831,7 +856,7 @@ components:
         code:
           type: string
           x-open-enum: true
-          description: Stable machine-readable code. New codes are additive. `not_implemented` (501) and `uri_too_long` (414) were added in 4b-1.
+          description: Stable machine-readable code. New codes are additive. `not_implemented` (501) and `uri_too_long` (414) were added in 4b-1, `pagination_unavailable` (503) in 4b-2.
           enum:
             - unauthenticated
             - forbidden
@@ -858,6 +883,7 @@ components:
             - auth_not_configured
             - not_implemented
             - uri_too_long
+            - pagination_unavailable
         detail: { type: string, maxLength: 1000 }
         instance:
           type: string

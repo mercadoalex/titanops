@@ -136,7 +136,7 @@ func TestV1ListFiltersAndSort(t *testing.T) {
 	for _, bad := range []string{
 		"/v1/actions?sort=outcome", "/v1/actions?sort=", "/v1/actions?module=Bad_Id",
 		"/v1/actions?time_after=2030", "/v1/incidents?min_confidence=101", "/v1/incidents?min_confidence=x",
-		"/v1/actions?page_size=10", "/v1/actions?cursor=abc", "/v1/actions?sort=time&sort=-time",
+		"/v1/actions?page_size=0", "/v1/actions?page_size=201", "/v1/actions?page_size=x", "/v1/actions?page_size=1&page_size=2", "/v1/actions?cursor=abc", "/v1/actions?sort=time&sort=-time",
 		"/v1/actions?module=a&module=b&module=c&module=d&module=e&module=f&module=g&module=h&module=i&module=j&module=k",
 	} {
 		if rec := send(mux, "GET", bad, "viewer-vic", "", nil); rec.Code != 400 {
@@ -147,7 +147,7 @@ func TestV1ListFiltersAndSort(t *testing.T) {
 
 func TestV1ApproveRejectUseTheTokenIdentity(t *testing.T) {
 	gw, mux := seededGateway(t)
-	rec := send(mux, "POST", "/v1/actions/act-1/approve", "operator-bob", `{"reason":"looks right"}`, http.Header{"Content-Type": {"application/json; charset=utf-8"}})
+	rec := send(mux, "POST", "/v1/actions/act-1/approve", "operator-bob", `{"reason":"looks right"}`, http.Header{"Content-Type": {"application/json; charset=utf-8"}, "If-Match": {currentETag(mux, "act-1")}})
 	if rec.Code != 200 {
 		t.Fatalf("approve: %d %s", rec.Code, rec.Body.String())
 	}

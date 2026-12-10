@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,6 +48,7 @@ func seededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	t.Helper()
 	gw := NewGateway()
 	gw.SetAuthenticator(testAuthenticator(t))
+	gw.SetCursorKey(testCursorKey)
 	ctx := context.Background()
 
 	fixed := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
@@ -97,7 +99,26 @@ func concretePath(path string) string {
 	return r.Replace(path)
 }
 
+var keyCounter atomic.Int64
+
+// testCursorKey is the cursor signing key of the test gateways.
+var testCursorKey = []byte("0123456789abcdef0123456789abcdef")
+
+// send calls a route. A state-changing /v1 request without an Idempotency-Key gets a
+// fresh one, because every such route requires it. Tests of the key itself use sendRaw.
 func send(mux http.Handler, method, target, as string, body string, hdr http.Header) *httptest.ResponseRecorder {
+	if method == http.MethodPost && strings.HasPrefix(target, "/v1/") && len(hdr["Idempotency-Key"]) == 0 {
+		h := http.Header{}
+		for k, v := range hdr {
+			h[k] = v
+		}
+		h.Set("Idempotency-Key", fmt.Sprintf("test-key-%016d", keyCounter.Add(1)))
+		hdr = h
+	}
+	return sendRaw(mux, method, target, as, body, hdr)
+}
+
+func sendRaw(mux http.Handler, method, target, as string, body string, hdr http.Header) *httptest.ResponseRecorder {
 	var rd *strings.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
@@ -286,6 +307,11 @@ func mustMap(rec *httptest.ResponseRecorder) (map[string]any, bool) {
 	return m, ok
 }
 
+// currentETag reads the ETag of an action from its explanation.
+func currentETag(mux http.Handler, id string) string {
+	return send(mux, "GET", "/v1/actions/"+id+"/explanation", "viewer-vic", "", nil).Header().Get("ETag")
+}
+
 // checkBuiltOperations calls every built-legacy operation and validates the real response.
 func checkBuiltOperations(r reporter, sp *spec, mux http.Handler) {
 	for _, op := range sp.operations() {
@@ -293,7 +319,11 @@ func checkBuiltOperations(r reporter, sp *spec, mux http.Handler) {
 			continue
 		}
 		label := op.Method + " " + op.Path
-		rec := send(mux, op.Method, concretePath(op.Path), "operator-alice", "", nil)
+		var hdr http.Header
+		if op.Method == "POST" && op.Path == "/v1/actions/{action_id}/approve" {
+			hdr = http.Header{"If-Match": {currentETag(mux, seedActionID)}}
+		}
+		rec := send(mux, op.Method, concretePath(op.Path), "operator-alice", "", hdr)
 		if !sp.declares(op, rec.Code) {
 			r.Errorf("%s: status %d is not documented", label, rec.Code)
 		}
@@ -374,7 +404,13 @@ func checkErrors(r reporter, sp *spec, mux http.Handler) {
 		{"malformed json", "POST", "/v1/modules/earthworm/pause", "operator-alice", `{`, jsonHdr, 400, CodeMalformedBody, "POST /v1/modules/{module_id}/pause"},
 		{"invalid utf-8", "POST", "/v1/modules/earthworm/pause", "operator-alice", "{\"reason\":\"\xff\"}", jsonHdr, 400, CodeMalformedBody, "POST /v1/modules/{module_id}/pause"},
 		{"unknown query parameter", "GET", "/v1/incidents?bogus=1", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/incidents"},
-		{"pagination not served", "GET", "/v1/actions?page_size=10", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/actions"},
+		{"page_size too big", "GET", "/v1/actions?page_size=201", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/actions"},
+		{"page_size zero", "GET", "/v1/actions?page_size=0", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/actions"},
+		{"bad cursor", "GET", "/v1/actions?cursor=abc", "viewer-vic", "", nil, 400, CodeInvalidCursor, "GET /v1/actions"},
+		{"empty idempotency key", "POST", "/v1/modules/earthworm/pause", "operator-alice", "", http.Header{"Idempotency-Key": {""}}, 400, CodeValidationFailed, "POST /v1/modules/{module_id}/pause"},
+		{"short idempotency key", "POST", "/v1/modules/earthworm/pause", "operator-alice", "", http.Header{"Idempotency-Key": {"short"}}, 400, CodeValidationFailed, "POST /v1/modules/{module_id}/pause"},
+		{"approve without if-match", "POST", "/v1/actions/act-2/approve", "operator-alice", "", nil, 428, CodePreconditionRequired, "POST /v1/actions/{action_id}/approve"},
+		{"approve with stale if-match", "POST", "/v1/actions/act-2/approve", "operator-alice", "", http.Header{"If-Match": {`"stale"`}}, 412, CodePreconditionFailed, "POST /v1/actions/{action_id}/approve"},
 		{"bad timestamp", "GET", "/v1/audit-entries?time_after=yesterday", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/audit-entries"},
 		{"uri too long", "GET", "/v1/incidents?module=" + strings.Repeat("a", maxURILength), "viewer-vic", "", nil, 414, CodeURITooLong, ""},
 		{"info not ready is documented", "GET", "/v1/info?x=1", "viewer-vic", "", nil, 400, CodeValidationFailed, "GET /v1/info"},
@@ -399,6 +435,84 @@ func checkErrors(r reporter, sp *spec, mux http.Handler) {
 	}
 }
 
+// paramOf returns the resolved parameter (in, name) of an operation.
+func paramOf(sp *spec, op operation, in, name string) (map[string]any, bool) {
+	list, _ := op.Node["parameters"].([]any)
+	for _, p := range list {
+		r, err := sp.resolve(p)
+		if err != nil {
+			continue
+		}
+		m, _ := r.(map[string]any)
+		if m["in"] == in && m["name"] == name {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
+// checkParameters compares the pagination, idempotency and conditional parameters of the
+// spec with what the gateway enforces.
+func checkParameters(r reporter, sp *spec) {
+	for _, op := range sp.operations() {
+		label := op.Method + " " + op.Path
+		if op.Status == "built-legacy" && op.Method == "POST" {
+			p, ok := paramOf(sp, op, "header", "Idempotency-Key")
+			if !ok || p["required"] != true {
+				r.Errorf("%s: Idempotency-Key must be a required header", label)
+			}
+			if _, planned := p["x-status"]; planned {
+				r.Errorf("%s: Idempotency-Key is still marked planned", label)
+			}
+		}
+		switch op.ID {
+		case "approveAction":
+			if p, ok := paramOf(sp, op, "header", "If-Match"); !ok || p["required"] != true {
+				r.Errorf("%s: If-Match must be required", label)
+			}
+			for _, st := range []int{412, 428} {
+				if !sp.declares(op, st) {
+					r.Errorf("%s: %d is not documented", label, st)
+				}
+			}
+		case "rejectAction":
+			if p, ok := paramOf(sp, op, "header", "If-Match"); !ok || p["required"] == true {
+				r.Errorf("%s: If-Match must be present and optional", label)
+			}
+		case "getActionExplanation":
+			if _, ok := paramOf(sp, op, "header", "If-None-Match"); !ok {
+				r.Errorf("%s: If-None-Match is not documented", label)
+			}
+			if !sp.declares(op, 304) {
+				r.Errorf("%s: 304 is not documented", label)
+			}
+			if _, ok := at(op.Node, "responses", "200", "headers", "ETag").(map[string]any); !ok {
+				r.Errorf("%s: the 200 response does not document ETag", label)
+			}
+		case "listIncidents", "listActions", "listAuditEntries":
+			ps, ok := paramOf(sp, op, "query", "page_size")
+			if !ok {
+				r.Errorf("%s: page_size is not documented", label)
+			} else if _, planned := ps["x-status"]; planned {
+				r.Errorf("%s: page_size is still marked planned", label)
+			} else {
+				sch, _ := ps["schema"].(map[string]any)
+				if sch["minimum"] != 1 || sch["maximum"] != MaxPageSize || sch["default"] != DefaultPageSize {
+					r.Errorf("%s: page_size schema %v differs from the gateway limits", label, sch)
+				}
+			}
+			if c, ok := paramOf(sp, op, "query", "cursor"); !ok {
+				r.Errorf("%s: cursor is not documented", label)
+			} else if _, planned := c["x-status"]; planned {
+				r.Errorf("%s: cursor is still marked planned", label)
+			}
+			if !sp.declares(op, 503) {
+				r.Errorf("%s: 503 is not documented", label)
+			}
+		}
+	}
+}
+
 func TestOpenAPIConformance(t *testing.T) {
 	sp, err := loadSpec()
 	if err != nil {
@@ -406,6 +520,7 @@ func TestOpenAPIConformance(t *testing.T) {
 	}
 	gw, mux := seededGateway(t)
 	t.Run("route table matches spec", func(t *testing.T) { checkRouteTable(t, sp, gw) })
+	t.Run("parameters", func(t *testing.T) { checkParameters(t, sp) })
 	t.Run("scopes documented", func(t *testing.T) { checkScopesDocumented(t, sp) })
 	t.Run("authentication and scopes", func(t *testing.T) { checkAuth(t, sp, mux) })
 	t.Run("built-legacy operations", func(t *testing.T) { checkBuiltOperations(t, sp, mux) })
@@ -601,5 +716,28 @@ func TestMutation_SchemaCheckerRejectsBadValues(t *testing.T) {
 	incident["detected_at"] = "not a time"
 	if errs := sp.check(map[string]any{"$ref": "#/components/schemas/Incident"}, incident, "v"); len(errs) == 0 {
 		t.Error("bad date-time accepted")
+	}
+}
+
+func TestMutation_OptionalIdempotencyKeyInTheSpecIsDetected(t *testing.T) {
+	sp, err := loadSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range sp.operations() {
+		if op.ID == "pauseModule" {
+			p, _ := paramOf(sp, op, "header", "Idempotency-Key")
+			p["required"] = false
+		}
+		if op.ID == "listActions" {
+			p, _ := paramOf(sp, op, "query", "page_size")
+			p["x-status"] = "planned"
+		}
+	}
+	var c collector
+	checkParameters(&c, sp)
+	joined := strings.Join(c.msgs, "\n")
+	if !strings.Contains(joined, "Idempotency-Key must be a required header") || !strings.Contains(joined, "page_size is still marked planned") {
+		t.Errorf("spec mutations went unnoticed: %v", c.msgs)
 	}
 }

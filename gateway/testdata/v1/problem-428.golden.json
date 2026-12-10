@@ -1,0 +1,1 @@
+{"type":"urn:titanops:problem:precondition-required","title":"Precondition required","status":428,"code":"precondition_required","detail":"The If-Match header with the ETag of the action is required.","instance":"/v1/actions/act-1/approve","request_id":"<request-id>"}
