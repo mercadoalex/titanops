@@ -1,0 +1,1 @@
+{"type":"urn:titanops:problem:not-found","title":"Not found","status":404,"code":"not_found","detail":"The action does not exist.","instance":"/v1/actions/nope/explanation","request_id":"<request-id>"}

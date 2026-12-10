@@ -1,0 +1,1 @@
+{"recent_deployments":[{"service":"checkout","commit_sha":"abc1234","deployer":"ci","risk_score":70,"risk_factors":["large diff"],"time":"2030-01-02T03:00:00Z"}],"dora_metrics":{"deployment_frequency":2,"lead_time_for_changes":3,"change_failure_rate":0.1,"mean_time_to_recovery":4,"updated_at":"2030-01-02T03:00:00Z"}}
