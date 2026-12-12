@@ -22,11 +22,19 @@ approve, reject, pause and resume with an in-memory store (`gateway/idempotency.
 Details that the standard leaves open, as built:
 
 - The cursor key comes from `TITANOPS_GATEWAY_CURSOR_KEY` (at least 32 bytes). Without a valid key the three paginated routes answer
-  `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list.
+  `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list. A weak key is treated like a missing one (🟢 tested, in memory):
+  `ValidateCursorKey` refuses a single repeated byte, a repeating pattern of 4 bytes or less, a placeholder repeated (`changeme`, `password`, `secret`, `example`,
+  `test`, `1234`, `qwerty` and similar, case-insensitive) and fewer than 16 distinct byte values (for a hex key the decoded bytes are counted). The gateway still
+  starts (fail closed, not fatal) and `cmd/titanops` logs an `ERROR` that says whether the key is unset, too short or too weak. The log never contains the key.
+  A key from `openssl rand -hex 32` or `crypto/rand` always passes.
 - An `ETag` is served where a single action is read today: `GET /v1/actions/{action_id}/explanation` (the `getAction` route is still planned) and the
   approve and reject responses. The tag is a hash of the `/v1` action, so any visible change changes it. Approve requires `If-Match` (`428`), reject accepts it.
-  A mismatch is `412`. Comparison is strong: `*` and weak tags never match. The check and the change run under one lock, so two operators holding the same
-  tag cannot both win. Modules have no single-resource `GET`, so pause and resume carry no ETag. Undo is planned.
+  A mismatch is `412`. Comparison is strong: `*` and weak tags never match. The check and the change run under one lock (in the override store, shared with the
+  legacy route), so two operators holding the same tag cannot both win.
+- Approve and reject follow a state machine (🟢 tested, in memory): only an action whose outcome is `pending` can be decided (`success` on approve, `rejected` on
+  reject). Every other outcome (`success`, `failed`, `rejected`, anything else) is final. A decision on such an action is `409 state_conflict` and changes
+  nothing, not even when reject is sent without `If-Match`. The change is an atomic compare-and-set in the action store and the audit entry is written only after it
+  succeeds. Exactly one of two racing decisions wins. The state lives in memory: a restart loses it until the persistent, hash-chained store (F3.6, F3.7). Modules have no single-resource `GET`, so pause and resume carry no ETag. Undo is planned.
 - The idempotency key is stored per identity. The request fingerprint covers the route, the path, the query, `If-Match`, `Content-Type` and the body, so a key
   reused on another route or with another body is `409 idempotency_key_reuse`. Because `If-Match` is in the fingerprint and a `4xx` is stored, a `428` or `412`
   under a key is replayed for that exact request, and the client uses a new key after fixing the request.
@@ -247,7 +255,7 @@ error.
 | Where | Rule |
 |---|---|
 | `GET` on a single resource that changes (action, module state) | Returns a strong `ETag`. `If-None-Match` gets `304` without body |
-| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
+| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. A decision on an action that is not `pending` is `409 state_conflict`. If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
 | Collections | No ETag in v1 |
 | Responses carry `Cache-Control: no-store` | 🟡 already set by the gateway on every response (`setSecurityHeaders`). An ETag lets a client revalidate in a client-side cache, but intermediaries must not store |
 
@@ -384,7 +392,7 @@ for one release after `/v1` ships.
 | `/api/actions?limit&since` | GET | viewer | `GET /v1/actions?time_after=...` | `actions:read` | `limit` becomes `page_size` with a maximum. `since` becomes `time_after`. Paginated |
 | `/api/explain/{actionID}` | GET | viewer | `GET /v1/actions/{action_id}/explanation` | `actions:read` | Same fields (`action_id`, `module`, `confidence`, `reasoning`, `outcome`, `timestamp`). Today `reasoning` is returned as an object |
 | `/api/audit?since&module&action_type` | GET | viewer | `GET /v1/audit-entries?time_after&module&action_type` | `audit:read` | Paginated. Entries gain `id` (UUID v7), `request_id`, `identity`. See [audit fields](#15-audit-fields) |
-| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required. No body, or an optional `reason` |
+| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required, `409` if the action is not pending. The legacy route needs neither (see below). No body, or an optional `reason` |
 | `/api/overrides` `{operation:"reject"}` | POST | operator | `POST /v1/actions/{action_id}/reject` | `actions:reject` | Same. Optional `reason` |
 | `/api/overrides` `{operation:"pause"}` | POST | operator | `POST /v1/modules/{module_id}/pause` | `modules:pause` | Same. `operator_id` field removed from the body. The identity is the token |
 | `/api/overrides` `{operation:"resume"}` | POST | operator | `POST /v1/modules/{module_id}/resume` | `modules:resume` | Same |
@@ -392,6 +400,12 @@ for one release after `/v1` ships.
 | (none) | GET | viewer | `GET /v1/events`, `/v1/events/{event_id}` | `events:read` | ⚪ Planned, no store |
 | (none) | POST | operator or agent | `POST /v1/actions` | `actions:propose` | ⚪ Planned (F4) |
 | (none) | POST | operator | `POST /v1/actions/{action_id}/undo` | `actions:undo` | ⚪ Planned (F4) |
+
+**Legacy `/api/overrides` has no `If-Match` until F2.4c (🟡).** The dashboard (`dashboard/src/api/client.ts`, `postOverride`) sends neither `If-Match` nor
+`Idempotency-Key`, so the legacy route cannot require them without breaking it, and the dashboard cannot use `/v1` before F2.4c. Until then the legacy route
+approves and rejects through the same locked, state-checked store path as `/v1`: it cannot overwrite a decided action (plain-text `409`) and it cannot race a `/v1`
+decision. What it cannot do is prove that the operator saw the current state. Its audit entries carry the reasoning `operator override (legacy /api/overrides, no
+If-Match)`, so these decisions can be told apart. Pause and resume are unchanged. The route is removed at the sunset date, 2027-06-30.
 
 Other changes that apply to every migrated route:
 

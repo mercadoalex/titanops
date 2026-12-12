@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -53,6 +54,8 @@ func (s *HealthStore) Update(_ context.Context, module, status string) {
 type ActionStore struct {
 	mu      sync.RWMutex
 	actions []AutonomousAction
+
+	skipStateCheck bool // test-only: disables the pending check in Transition
 }
 
 // NewActionStore creates a new empty action store.
@@ -102,18 +105,42 @@ func (s *ActionStore) Recent(_ context.Context, limit int, since time.Time) []Au
 	return filtered
 }
 
-// UpdateOutcome updates the outcome and override_by fields for an action.
-func (s *ActionStore) UpdateOutcome(_ context.Context, actionID, outcome, operatorID string) {
+// Outcomes of an action that an operator decision touches. Only "pending" can change;
+// every other value is terminal and immutable.
+const (
+	OutcomePending  = "pending"
+	OutcomeApproved = "success"
+	OutcomeRejected = "rejected"
+)
+
+// Errors of the action state machine. Callers map them to a status. They never carry the id.
+var (
+	ErrActionNotFound   = errors.New("action not found")
+	ErrActionNotPending = errors.New("action is not pending")
+)
+
+// Transition atomically moves an action from outcome from to outcome to and records the
+// operator. It is a compare-and-set: it returns ErrActionNotFound for an unknown id and
+// ErrActionNotPending when the current outcome is not from. On success it returns the
+// action as stored before the change.
+func (s *ActionStore) Transition(_ context.Context, actionID, from, to, operatorID string) (AutonomousAction, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	for i := range s.actions {
-		if s.actions[i].ID == actionID {
-			s.actions[i].Outcome = outcome
-			s.actions[i].OverrideBy = operatorID
-			return
+		if s.actions[i].ID != actionID {
+			continue
 		}
+		prev := s.actions[i]
+		// skipStateCheck exists so tests can prove the state check bites. Production never sets it.
+		if !s.skipStateCheck && prev.Outcome != from {
+			return prev, ErrActionNotPending
+		}
+		s.actions[i].Outcome = to
+		s.actions[i].OverrideBy = operatorID
+		return prev, nil
 	}
+	return AutonomousAction{}, ErrActionNotFound
 }
 
 // OllinAIStore provides thread-safe in-memory storage for OllinAI deployment risk data and DORA metrics.

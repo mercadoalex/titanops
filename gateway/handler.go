@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -112,13 +113,13 @@ func (g *Gateway) handleOverrides(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "action_id is required for approve", http.StatusBadRequest)
 			return
 		}
-		err = g.overrides.ApproveAction(ctx, req.ActionID, req.OperatorID)
+		err = g.overrides.Decide(ctx, req.ActionID, req.OperatorID, "approve", LegacyOverrideReasoning, nil)
 	case "reject":
 		if req.ActionID == "" {
 			http.Error(w, "action_id is required for reject", http.StatusBadRequest)
 			return
 		}
-		err = g.overrides.RejectAction(ctx, req.ActionID, req.OperatorID)
+		err = g.overrides.Decide(ctx, req.ActionID, req.OperatorID, "reject", LegacyOverrideReasoning, nil)
 	case "pause":
 		if req.ModuleID == "" {
 			http.Error(w, "module_id is required for pause", http.StatusBadRequest)
@@ -136,6 +137,10 @@ func (g *Gateway) handleOverrides(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if errors.Is(err, ErrActionNotPending) {
+		http.Error(w, "action was already decided and cannot change", http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return

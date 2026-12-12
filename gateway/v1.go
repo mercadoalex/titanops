@@ -736,12 +736,15 @@ func (g *Gateway) v1Explanation(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// decide runs approve or reject. The operator is the authenticated identity: the body has
+// errPrecondition is the internal signal that a precheck wrote or will write a problem.
+var errPrecondition = errors.New("precondition")
+
+// decide runs approve or reject (op is "approve" or "reject"). The operator is the authenticated identity: the body has
 // no operator field. The idempotency layer has already required Idempotency-Key. If-Match
 // is required for approve (428 when missing) and checked when present on reject, so
 // nobody decides on an action other than the one they read (412 on a mismatch). The check
-// and the change run under decideMu, so two requests with the same ETag cannot both pass.
-func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, requireIfMatch bool, op func(context.Context, string, string) error) {
+// and the change run under the override store decide lock, so two requests with the same ETag cannot both pass.
+func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, requireIfMatch bool, op string) {
 	if !newQuery(r).ok(w) {
 		return
 	}
@@ -764,23 +767,35 @@ func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, requireIfMatch 
 		return
 	}
 
-	g.decideMu.Lock()
-	defer g.decideMu.Unlock()
-	cur, found := g.actions.Get(r.Context(), id)
-	if !found {
-		writeProblem(w, r, http.StatusNotFound, CodeNotFound, "The action does not exist.")
-		return
-	}
+	// The If-Match check and the change run together under the decide lock of the
+	// override store, which the legacy route shares. Two requests with the same ETag
+	// cannot both pass, and the state machine refuses a decision on a decided action.
+	var refusal func()
+	err := g.overrides.Decide(r.Context(), id, identity.ID, op, "operator override", func(cur AutonomousAction) error {
+		switch {
+		case len(ifMatch) == 0 && requireIfMatch:
+			refusal = func() {
+				writeProblem(w, r, http.StatusPreconditionRequired, CodePreconditionRequired, "The If-Match header with the ETag of the action is required.")
+			}
+			return errPrecondition
+		case len(ifMatch) == 1 && !ifMatchOK(ifMatch[0], actionETag(cur)):
+			refusal = func() {
+				writeProblem(w, r, http.StatusPreconditionFailed, CodePreconditionFailed, "The action changed since it was read. Read it again.")
+			}
+			return errPrecondition
+		}
+		return nil
+	})
 	switch {
-	case len(ifMatch) == 0 && requireIfMatch:
-		writeProblem(w, r, http.StatusPreconditionRequired, CodePreconditionRequired, "The If-Match header with the ETag of the action is required.")
+	case err == nil:
+	case errors.Is(err, errPrecondition):
+		refusal()
 		return
-	case len(ifMatch) == 1 && !ifMatchOK(ifMatch[0], actionETag(cur)):
-		writeProblem(w, r, http.StatusPreconditionFailed, CodePreconditionFailed, "The action changed since it was read. Read it again.")
+	case errors.Is(err, ErrActionNotPending):
+		writeProblem(w, r, http.StatusConflict, CodeStateConflict, "The action was already decided and cannot change.")
 		return
-	}
-	if err := op(r.Context(), id, identity.ID); err != nil {
-		// The store error text is not returned: it quotes the id.
+	default:
+		// The store error text is not returned.
 		writeProblem(w, r, http.StatusNotFound, CodeNotFound, "The action does not exist.")
 		return
 	}
@@ -790,11 +805,11 @@ func (g *Gateway) decide(w http.ResponseWriter, r *http.Request, requireIfMatch 
 }
 
 func (g *Gateway) v1Approve(w http.ResponseWriter, r *http.Request) {
-	g.decide(w, r, true, g.overrides.ApproveAction)
+	g.decide(w, r, true, "approve")
 }
 
 func (g *Gateway) v1Reject(w http.ResponseWriter, r *http.Request) {
-	g.decide(w, r, false, g.overrides.RejectAction)
+	g.decide(w, r, false, "reject")
 }
 
 // control runs pause or resume on a module.

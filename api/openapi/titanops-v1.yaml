@@ -381,6 +381,8 @@ paths:
         moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
         `If-Match` is required (`428` when missing, `412` when it does not match the current `ETag`) so that nobody approves
         something other than what they read.
+        Only an action whose outcome is `pending` can be decided. Any other outcome (`success`, `failed`, `rejected`, ...)
+        is final: the answer is `409 state_conflict` and the action does not change. The check and the change are atomic.
       x-status: built-legacy
       x-required-scopes: ["actions:approve"]
       parameters:
@@ -420,7 +422,7 @@ paths:
       tags: [Overrides]
       operationId: rejectAction
       summary: Reject an action
-      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve."
+      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve, except that `If-Match` is optional. A reject without `If-Match` cannot overwrite a decided action: it answers `409 state_conflict`."
       x-status: built-legacy
       x-required-scopes: ["actions:reject"]
       parameters:
@@ -855,7 +857,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
-      description: State conflict or idempotency key reuse (`state_conflict`, `idempotency_key_reuse`).
+      description: "State conflict (`state_conflict`, for an action that was already decided or a request with the same Idempotency-Key still in flight) or idempotency key reuse (`idempotency_key_reuse`)."
       headers:
         RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
         RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }

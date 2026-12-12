@@ -37,13 +37,19 @@ func (s *AuditStore) RecordAction(_ context.Context, action AutonomousAction) {
 }
 
 // RecordOverride records an operator override in the audit trail.
-func (s *AuditStore) RecordOverride(_ context.Context, req OverrideRequest, outcome string) {
+func (s *AuditStore) RecordOverride(ctx context.Context, req OverrideRequest, outcome string) {
+	s.RecordOverrideNote(ctx, req, outcome, "operator override")
+}
+
+// RecordOverrideNote records an operator override with a specific reasoning text. The
+// legacy /api/overrides route uses it to mark decisions made without If-Match.
+func (s *AuditStore) RecordOverrideNote(_ context.Context, req OverrideRequest, outcome, reasoning string) {
 	entry := AuditEntry{
 		Timestamp:  time.Now().UTC(),
 		Module:     req.ModuleID,
 		ActionType: req.Operation,
 		Confidence: 0,
-		Reasoning:  "operator override",
+		Reasoning:  reasoning,
 		Outcome:    outcome,
 		OperatorID: req.OperatorID,
 	}

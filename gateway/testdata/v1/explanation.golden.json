@@ -1,1 +1,1 @@
-{"action_id":"act-1","module":"earthworm","confidence":87,"reasoning":{"observation":"node not ready","analysis":"kubelet down","action":"cordon","alternatives":["wait"]},"outcome":"proposed","timestamp":"2030-01-02T03:04:05Z"}
+{"action_id":"act-1","module":"earthworm","confidence":87,"reasoning":{"observation":"node not ready","analysis":"kubelet down","action":"cordon","alternatives":["wait"]},"outcome":"pending","timestamp":"2030-01-02T03:04:05Z"}

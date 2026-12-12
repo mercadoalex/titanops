@@ -6,7 +6,6 @@ import (
 	"context"
 	"net/http"
 	"os"
-	"sync"
 )
 
 // Gateway is the main struct that wires together all gateway components.
@@ -21,8 +20,8 @@ type Gateway struct {
 	info         func(context.Context) PlatformInfo
 	behindTLS    bool
 	cursors      *cursorCodec
+	cursorKeyErr error // why cursors is nil
 	idem         *idempotencyStore
-	decideMu     sync.Mutex // makes check-then-change of approve and reject atomic
 	patterns     []string
 }
 
@@ -35,6 +34,8 @@ func NewGateway() *Gateway {
 	correlations := NewCorrelationStore()
 	ollinai := NewOllinAIStore()
 
+	cursorKey := []byte(os.Getenv(EnvCursorKey))
+
 	return &Gateway{
 		health:       health,
 		actions:      actions,
@@ -43,7 +44,8 @@ func NewGateway() *Gateway {
 		correlations: correlations,
 		ollinai:      ollinai,
 		behindTLS:    os.Getenv(EnvBehindTLSProxy) == "true",
-		cursors:      cursorCodecFromEnv(os.Getenv),
+		cursors:      newCursorCodec(cursorKey),
+		cursorKeyErr: ValidateCursorKey(cursorKey),
 		idem:         newIdempotencyStore(idempotencyMaxEntries, idempotencyTTL),
 	}
 }
