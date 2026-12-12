@@ -232,6 +232,21 @@ func main() {
 	if !gw.CursorKeyConfigured() {
 		log.Printf("WARNING: %s is unset or shorter than %d bytes. GET /v1/incidents, /v1/actions and /v1/audit-entries answer 503 pagination_unavailable until it is set.", gateway.EnvCursorKey, gateway.MinCursorKeyBytes)
 	}
+	// GET /v1/info answers 503 not_ready until the gateway has this provider. It reports
+	// the same values as the legacy /api/info below.
+	gw.SetInfoProvider(func(context.Context) gateway.PlatformInfo {
+		return gateway.PlatformInfo{
+			Platform: "titanops",
+			Version:  "0.1.0",
+			Cluster:  clusterID,
+			Components: map[string]bool{
+				"correlation": true,
+				"gateway":     true,
+				"ai":          aiProvider != nil,
+				"kernel":      true,
+			},
+		}
+	})
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux

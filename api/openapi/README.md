@@ -46,7 +46,7 @@ transitive modules and a newer Go version than CI uses, and a supply-chain revie
 
 ## Where the code differs from the original proposal
 
-PR 4b-1 and 4b-2 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.
+PR 4b-1, 4b-2 and 4b-3 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.
 
 | Change | Why |
 |---|---|
@@ -55,10 +55,12 @@ PR 4b-1 and 4b-2 changed the file where the code legitimately differs. Each item
 | `If-Match`: `IfMatchRequired` (required) on approve, optional `IfMatch` on reject and undo. New `If-None-Match` and `ETag` on the explanation route, with `304` | The explanation is the only built read of a single action. `GET /v1/actions/{id}` is still planned |
 | `Confidence` is the integer 0 to 100 on actions, explanations and audit entries. `ActionConfidence` (0 to 1) is removed | The briefing for F2.4b fixed 0 to 100 for v1. The gateway converts the stored float only at the `/v1` edge |
 | `ActionOutcome` gains `resumed` | The audit trail records `resumed` |
+| `ActionOutcome` gains `denied` (PR 4b-3). `AuditEntry.request_id` is no longer only planned: it is set on `denied` entries | A write denied with `403` is audited (api-standard §15). The enum is open |
+| `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`: `x-status: built` (PR 4b-3), declared on every 2xx response of an authenticated operation and on the shared error responses | The gateway sends them from the per-identity bucket. Not sent on `401`, on probes or on the legacy routes |
 | `DeploymentRiskEntry.time` and `DORAMetrics.updated_at` are plain strings | The stored values are free strings. F2.5 repairs the OllinAI contract |
 | Problem codes `not_implemented` (501) and `uri_too_long` (414) added. New responses `NotImplemented`, `UnsupportedMediaType`, `MethodNotAllowed`, `UriTooLong`, `ServiceUnavailable`, `InternalError` | The code answers with them. `405`, `414`, `500` and `503` are listed once as `x-global-responses` |
 | `501` added to every planned operation, `415` to the POST operations, `400` to the three operations without parameters, `503` to `GET /v1/info` | Unknown query parameters are `400` on every route. `/v1/info` has no data source in the gateway package |
 | `/v1/modules/health` description says it serves the gateway's seeded health store | The kernel health aggregation lives in `cmd/titanops` |
-| `/v1/info` description says it answers `503` until `SetInfoProvider` is called | Same reason. Wiring it in `cmd/titanops` is a follow-up outside `gateway/` |
+| `/v1/info` description says it answers `503` until `SetInfoProvider` is called | `cmd/titanops` calls it since PR 4b-3, so the real binary serves data. A gateway built without a provider still answers `503` |
 | Pause and resume: a module id that is not in the registry is `404` | The standard says so. The legacy route accepted any id |
 | `reason` in the optional body is validated and not stored | The audit entry has no field for it until F3.7 |

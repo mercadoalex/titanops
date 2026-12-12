@@ -100,6 +100,9 @@ func NewAuthenticator(entries []TokenEntry) (*Authenticator, error) {
 	if len(entries) == 0 {
 		return nil, errors.New("no tokens configured")
 	}
+	if err := checkRoleScopes(RoleViewer, RoleOperator); err != nil {
+		return nil, err
+	}
 	a := &Authenticator{}
 	seen := make(map[string]bool)
 	for i, e := range entries {
@@ -232,19 +235,27 @@ func (a *Authenticator) authenticate(r *http.Request) (Identity, bool) {
 // With no Authenticator the handler fails closed with 503. Errors are plain text:
 // this is the legacy /api/* behavior. /v1 routes use requireScope.
 func (a *Authenticator) Require(min Role, next http.Handler) http.Handler {
-	return a.guard(min, "", false, next)
+	return a.guard(min, "", false, nil, next)
 }
 
 // requireScope wraps next so that it runs only for a caller whose role holds scope.
 // Errors are application/problem+json. A 403 names the missing scope.
 func (a *Authenticator) requireScope(scope string, next http.Handler) http.Handler {
-	return a.guard("", scope, true, next)
+	return a.guard("", scope, true, nil, next)
+}
+
+// requireScopeAudited is requireScope for a write route: when an authenticated caller is
+// denied for lack of scope, denied runs (it records the audit entry). It never runs for
+// an unauthenticated or rate limited caller, so anonymous traffic cannot fill the audit trail.
+func (a *Authenticator) requireScopeAudited(scope string, denied func(http.ResponseWriter, *http.Request, Identity), next http.Handler) http.Handler {
+	return a.guard("", scope, true, denied, next)
 }
 
 // guard is the single authentication, rate limit and authorization flow behind Require
 // and requireScope. min is a role floor ("" for none). scope is a required scope ("" for
-// none). problem selects the /v1 error format.
-func (a *Authenticator) guard(min Role, scope string, problem bool, next http.Handler) http.Handler {
+// none). problem selects the /v1 error format. denied, when set, is called on a 403 for a
+// missing scope.
+func (a *Authenticator) guard(min Role, scope string, problem bool, denied func(http.ResponseWriter, *http.Request, Identity), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
 		if a == nil {
@@ -295,7 +306,11 @@ func (a *Authenticator) guard(min Role, scope string, problem bool, next http.Ha
 			return
 		}
 		if a.rl != nil {
-			if ok, wait := a.rl.identity.take(id.ID); !ok {
+			ok, wait, q := a.rl.identity.takeInfo(id.ID)
+			if problem {
+				setRateLimitHeaders(w, q)
+			}
+			if !ok {
 				log.Printf("auth: rate limited ip=%s identity=%s reason=identity_rate path=%q", ip, id.ID, r.URL.Path)
 				tooManyFn(wait)
 				return
@@ -310,6 +325,9 @@ func (a *Authenticator) guard(min Role, scope string, problem bool, next http.Ha
 		if scope != "" && !id.Role.HasScope(scope) {
 			log.Printf("auth: forbidden ip=%s identity=%s status=403 role=%s required_scope=%s method=%s path=%q",
 				ip, id.ID, id.Role, scope, r.Method, r.URL.Path)
+			if denied != nil {
+				denied(w, r, id)
+			}
 			writeProblem(w, r, http.StatusForbidden, CodeInsufficientScope,
 				"The token does not hold the scope this route requires.", withScope(scope))
 			return

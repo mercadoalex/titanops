@@ -42,6 +42,12 @@ A planned route needs a valid token and no scope (it serves nothing). No scope e
 A valid token without the scope gets `403` with the problem code `insufficient_scope` and `required_scope` naming the scope. The legacy routes keep their
 role check (`/api/overrides` needs `operator`, the rest `viewer`), which is the same decision as the table.
 
+Scopes are fixed per role. A token cannot carry its own scopes yet. `NewAuthenticator` rejects a role table in which one role holds both `actions:propose` and
+`actions:approve` (separation of duties, api-standard §9). Today that cannot happen with the shipped table, so the check only protects a future edit or per-token scopes.
+
+A write that an authenticated caller makes without the scope also writes an audit entry with `outcome: denied`, the token id, the request id and the missing scope in
+the reasoning (never the token). Unauthenticated and rate limited calls add no entry. See api-standard §15.
+
 ### Responses on `/v1`
 
 Errors are `application/problem+json` ([api-standard §5](api-standard.md#5-error-model)): `401` (`unauthenticated`, with `WWW-Authenticate`), `403`, `429` (`rate_limited`,
@@ -158,7 +164,7 @@ All are token buckets; `0` disables a limit. Defaults are safe for a dashboard p
 | `TITANOPS_GATEWAY_RATE_MAX_KEYS` | 10000 | entries per limiter. The least recently used key is evicted. |
 | `TITANOPS_GATEWAY_TRUSTED_PROXIES` | empty | CIDRs whose `X-Forwarded-For` is trusted |
 
-Over the limit the gateway answers `429` with `Retry-After`. Once an IP exhausts its failed-attempt budget it gets 429 even with a valid token until the bucket refills. Behind a NAT or proxy many users share one IP. Unless `TITANOPS_GATEWAY_TRUSTED_PROXIES` lists the proxy, they are all counted as the proxy's address. `X-Forwarded-For` is ignored by default; when the peer is a trusted proxy the right-most address that is not itself a trusted proxy is used. `/healthz` is not limited. Limits are per replica and reset on restart.
+Over the limit the gateway answers `429` with `Retry-After`. Every authenticated `/v1` response also carries `RateLimit-Limit` (the identity burst), `RateLimit-Remaining` and `RateLimit-Reset` (seconds until the bucket is full), when the identity limit is on. The names come from an IETF draft and may change. The legacy `/api/*` routes do not send them. Once an IP exhausts its failed-attempt budget it gets 429 even with a valid token until the bucket refills. Behind a NAT or proxy many users share one IP. Unless `TITANOPS_GATEWAY_TRUSTED_PROXIES` lists the proxy, they are all counted as the proxy's address. `X-Forwarded-For` is ignored by default; when the peer is a trusted proxy the right-most address that is not itself a trusted proxy is used. `/healthz` is not limited. Limits are per replica and reset on restart.
 
 ## Dashboard
 

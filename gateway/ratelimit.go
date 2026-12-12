@@ -147,17 +147,39 @@ func (l *bucketLimiter) get(key string, now time.Time) *bucket {
 // take consumes one token. It reports whether it was available and, if not, how long
 // until one is.
 func (l *bucketLimiter) take(key string) (bool, time.Duration) {
+	ok, wait, _ := l.takeInfo(key)
+	return ok, wait
+}
+
+// quota is the state of a bucket right after a take, for the RateLimit-* headers.
+type quota struct {
+	Limit     int // bucket capacity (burst)
+	Remaining int // whole tokens left
+	Reset     int // seconds until the bucket is full again
+}
+
+// takeInfo is take that also returns the quota after the call. It returns a zero quota
+// for a disabled limiter.
+func (l *bucketLimiter) takeInfo(key string) (bool, time.Duration, quota) {
 	if l == nil {
-		return true, 0
+		return true, 0, quota{}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.get(key, l.now())
+	ok, wait := false, time.Duration(0)
 	if b.tokens >= 1 {
 		b.tokens--
-		return true, 0
+		ok = true
+	} else {
+		wait = l.wait(b)
 	}
-	return false, l.wait(b)
+	q := quota{
+		Limit:     int(l.burst),
+		Remaining: int(math.Floor(b.tokens)),
+		Reset:     int(math.Ceil((l.burst - b.tokens) / l.rate)),
+	}
+	return ok, wait, q
 }
 
 // peek reports whether a token is available without consuming it.
@@ -249,4 +271,18 @@ func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
 func tooMany(w http.ResponseWriter, wait time.Duration) {
 	setRetryAfter(w, wait)
 	http.Error(w, "too many requests", http.StatusTooManyRequests)
+}
+
+// setRateLimitHeaders sets RateLimit-Limit, RateLimit-Remaining and RateLimit-Reset
+// (the older draft-ietf-httpapi-ratelimit-headers names, docs/api-standard.md section 10).
+// Limit is the capacity of the per-identity token bucket, Remaining the whole tokens left
+// after this request, Reset the seconds until the bucket is full again.
+func setRateLimitHeaders(w http.ResponseWriter, q quota) {
+	if q.Limit == 0 {
+		return
+	}
+	h := w.Header()
+	h.Set("RateLimit-Limit", strconv.Itoa(q.Limit))
+	h.Set("RateLimit-Remaining", strconv.Itoa(q.Remaining))
+	h.Set("RateLimit-Reset", strconv.Itoa(q.Reset))
 }

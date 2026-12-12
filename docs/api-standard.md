@@ -35,9 +35,14 @@ Details that the standard leaves open, as built:
   replicas (⚪ durable store in F3.6).
 - Unchanged: the legacy `/api/*` routes have no pagination, no idempotency key and no ETag.
 
-**Not built (⚪):** the `RateLimit-*` headers, OIDC, the events store, actions and approvals (F4), single-resource `GET` for incidents and actions.
-The legacy `/api/info` and `/api/modules/health` live in `cmd/titanops`, not in the gateway package: `/v1/info` answers `503 not_ready` until
-`cmd/titanops` calls `SetInfoProvider` (follow-up), and `/v1/modules/health` serves the gateway's seeded health store.
+**What F2.4b PR 4b-3 built (🟡, unit tests only, not run on a cluster):** the audit of denied writes ([section 15](#15-audit-fields)), the `RateLimit-*`
+headers ([section 10](#10-rate-limiting)), the configuration-time separation-of-duties check ([section 9](#9-authorization-scopes)), a per-route scope matrix test
+over the spec's `x-required-scopes` with mutation tests of the guard, and `GET /v1/info` data from `cmd/titanops` (`SetInfoProvider`).
+
+**Not built (⚪):** OIDC, scopes carried by a token, the events store, actions and approvals (F4), ingest (F3), single-resource `GET` for incidents and actions,
+a working `/livez` and `/readyz` (both answer `501`), the generated TypeScript client (F2.4c), the OllinAI contract repair (F2.5), a durable audit trail
+(F3.6, F3.7), and the audit fields `id`, `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash`, `hash`.
+`/v1/modules/health` serves the gateway's seeded health store, not the kernel (the kernel aggregation lives in `cmd/titanops`).
 In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
 
 ## 1. Scope and principles
@@ -294,7 +299,9 @@ Rules:
 - A viewer holds every `*:read`. An operator holds those plus the write scopes above except `actions:propose` unless granted.
 - **No scope allows executing an action.** Execution is the actuator's job after approval, never an API call ([section 14](#14-actions-approval-and-undo)).
 - `actions:approve` is never given to an AI agent identity, and the gateway rejects a token that holds both `actions:propose` and
-  `actions:approve` at configuration time (separation of duties for the same identity) ⚪.
+  `actions:approve` at configuration time (separation of duties for the same identity). 🟡 Built as future-proofing only: a static token carries one role and no
+  scopes, so no token configuration can hold both today. `NewAuthenticator` checks the role to scope table (`checkRoleScopes` in `gateway/scopes.go`) and refuses
+  to start if a role holds both, and a test edits the table to prove it. Per-token scopes (OIDC or a token file with a scope list) ⚪ must call the same check.
 - A `403` says which scope is missing (`insufficient_scope`, with the scope name). The scope list is public information.
 - A route not listed here does not exist. There is no wildcard scope, and no "admin" scope in v1.
 - Per-resource limits (for example "approve only in namespace X") are out of scope for v1. They need the policy work in F4 and the
@@ -309,7 +316,7 @@ Standard additions, **Proposed**:
 
 | Item | Rule |
 |---|---|
-| `RateLimit-Policy` and `RateLimit` response headers on every authenticated response | Follow the IETF `draft-ietf-httpapi-ratelimit-headers` field names (`RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` in older drafts). The draft is not an RFC, so the OpenAPI file documents the three older names and marks them `x-status: planned`. Exact names are decided in F2.4b |
+| `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` response headers on every authenticated `/v1` response | 🟡 Built in 4b-3 with the three older names of `draft-ietf-httpapi-ratelimit-headers`. The draft is not an RFC and the names may change (provisional, A16 adjacent). The values come from the per-identity token bucket: `Limit` is its capacity (the burst), `Remaining` the whole tokens left after the request, `Reset` the seconds until the bucket is full again. They are sent on 2xx, 4xx, `429` and `501` answers of an authenticated caller, only when the identity limit is enabled. Not sent on `401`, on `/livez` and `/readyz`, on a `429` that the IP or failed-auth limit gave before authentication, or on the legacy `/api/*` routes. The `RateLimit-Policy` header is ⚪ not built |
 | `429` body | `problem+json` with `code: rate_limited` and `Retry-After` |
 | Failed-auth bucket | Unchanged. A caller over the failed budget gets `429` even with a valid token until it refills |
 | Per replica, in memory | Known limit. Shared limits are ⚪ |
@@ -449,6 +456,19 @@ signal), and the notification channel (signed webhook in F4.2).
 
 Every write route records one entry, also when the call is denied (`403`) or fails. Reads are not audited in v1. The gateway never logs or
 stores the token.
+
+Status of that rule (🟡, 4b-3):
+
+- A write denied with `403 insufficient_scope` records an entry with `outcome: denied` (a new value of the open enum), `identity` (the token id), `action_type` (the
+  verb: `pause`, `resume`, `approve`, `reject`), `module` (from the path, or from the action the path names, else `gateway`), `request_id` (the `X-Request-Id` of the
+  response) and a `reasoning` that names the missing scope. The `/v1/audit-entries` projection gains `request_id`, which is empty on other entries.
+- Only an authenticated caller that was denied gets an entry. A `401`, a `429` and a planned route add none, so an anonymous caller cannot fill the trail. The
+  per-identity rate limit still bounds a token that keeps calling a route it may not use (one entry per request, at most the identity burst and then the refill rate).
+  The in-memory trail has no size bound yet (⚪ with F3.6).
+- The legacy `/api/audit` JSON is unchanged (`request_id` is not serialized there). A denied entry does appear in it with its outcome and `operator_id`.
+- ⚪ Not built: an entry for a write that fails after authorization (validation `4xx`, `404`, `409`, `412`, `428`, `5xx`), entries for `401`, and the fields `id`,
+  `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash` and `hash`. `request_id` is also absent from the entries of
+  successful writes.
 
 ## 16. Security headers and CORS
 
