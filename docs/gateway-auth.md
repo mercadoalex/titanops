@@ -82,6 +82,7 @@ Configuration file (a JSON list):
 |---|---|
 | `TITANOPS_GATEWAY_TOKENS_FILE` | Path to the JSON file. Preferred: mount it from a Kubernetes Secret. |
 | `TITANOPS_GATEWAY_TOKENS` | The same JSON inline. Takes effect only if no file is set. |
+| `TITANOPS_GATEWAY_CURSOR_KEY` | HMAC key that signs pagination cursors, at least 32 bytes (`openssl rand -hex 32`), the same on every replica. Without it, `GET /v1/incidents`, `/v1/actions` and `/v1/audit-entries` answer `503 pagination_unavailable` (fail closed) and the gateway logs a warning at start. Rotating it makes open cursors answer `400 invalid_cursor`. |
 | `TITANOPS_GATEWAY_AUTH=disabled` | Turns authentication off. Accepted **only** when `TITANOPS_HTTP_ADDR` is a loopback address such as `127.0.0.1:8080`. Every request is then treated as operator `anonymous-dev`, and a warning is logged. |
 
 Local development:
@@ -97,6 +98,17 @@ kubectl create secret generic titanops-gateway-tokens \
   --from-file=tokens.json=./tokens.json
 helm install titanops ./helm/titanops --set gateway.auth.existingSecret=titanops-gateway-tokens
 ```
+
+For pagination, create a second Secret and pass it too:
+
+```bash
+kubectl create secret generic titanops-gateway-cursor --from-literal=cursor-key="$(openssl rand -hex 32)"
+helm upgrade titanops ./helm/titanops --set gateway.auth.existingSecret=titanops-gateway-tokens \
+  --set gateway.cursorKey.existingSecret=titanops-gateway-cursor
+```
+
+The chart sets `TITANOPS_GATEWAY_CURSOR_KEY` from that Secret (`secretKeyRef`, not optional: the pod does not start if the Secret or key is missing). Without
+`gateway.cursorKey.existingSecret` the pod starts, the paginated routes answer `503`, and the install notes say so.
 
 The chart mounts the Secret read-only and sets `TITANOPS_GATEWAY_TOKENS_FILE`. Without `gateway.auth.existingSecret` the gateway pod will not start, and the install notes say so.
 
@@ -167,5 +179,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"operation":"pause","module_
 - Rate limits are per gateway replica and in memory (see below). Tokens are 256-bit random values, so guessing is not practical, but do not use short or human-chosen tokens.
 - No OIDC/SSO and no per-action approval policy yet. The operator role can approve or reject any action.
 - The dashboard's `sessionStorage` token can be read by script running in the page, so keep third-party scripts out of the dashboard.
+- Idempotency keys (state-changing `/v1` POST routes) are kept in gateway memory for 24 hours, at most 10000 of them. They are lost on restart and not shared between replicas, so a retry that lands on another replica runs again. Until the durable store (F3.6), do not rely on them across restarts.
 - Gateway state (actions, audit) is in memory and not persisted. The audit trail resets on restart.
 - The module ingestion paths (agents sending events to the platform) are not covered by this change.

@@ -1,0 +1,1 @@
+{"type":"urn:titanops:problem:pagination-unavailable","title":"Pagination is not available","status":503,"code":"pagination_unavailable","detail":"Pagination is not configured on this gateway.","instance":"/v1/actions","request_id":"<request-id>"}

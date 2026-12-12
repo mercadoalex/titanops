@@ -46,12 +46,13 @@ transitive modules and a newer Go version than CI uses, and a supply-chain revie
 
 ## Where the code differs from the original proposal
 
-PR 4b-1 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.
+PR 4b-1 and 4b-2 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.
 
 | Change | Why |
 |---|---|
-| `page_size`, `cursor`: marked `x-status: planned`. The gateway rejects them with `400` | Cursor pagination is PR 4b-2. Ignoring them would silently return more than the client asked for |
-| `Idempotency-Key`, `If-Match`: `required: false`, marked planned. Accepted and ignored | Idempotency and ETags are PR 4b-2. Making them required now would make approve, reject, pause and resume unusable |
+| `page_size`, `cursor`: no longer marked planned (PR 4b-2). New problem code `pagination_unavailable` (503) when the gateway has no cursor key | Cursor pagination is built. Without a key the gateway fails closed instead of serving unsigned or unpaged lists |
+| `Idempotency-Key`: `required: true` (PR 4b-2), no longer planned. Planned `POST` routes list it but answer `501` and do not check it | The standard requires it on state-changing `POST`. The store is in gateway memory (lost on restart, per replica, 10000 keys) |
+| `If-Match`: `IfMatchRequired` (required) on approve, optional `IfMatch` on reject and undo. New `If-None-Match` and `ETag` on the explanation route, with `304` | The explanation is the only built read of a single action. `GET /v1/actions/{id}` is still planned |
 | `Confidence` is the integer 0 to 100 on actions, explanations and audit entries. `ActionConfidence` (0 to 1) is removed | The briefing for F2.4b fixed 0 to 100 for v1. The gateway converts the stored float only at the `/v1` edge |
 | `ActionOutcome` gains `resumed` | The audit trail records `resumed` |
 | `DeploymentRiskEntry.time` and `DORAMetrics.updated_at` are plain strings | The stored values are free strings. F2.5 repairs the OllinAI contract |

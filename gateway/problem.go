@@ -26,9 +26,16 @@ const (
 	CodeNotReady          = "not_ready"
 	CodeAuthNotConfigured = "auth_not_configured"
 	CodeNotImplemented    = "not_implemented"
-	problemTypePrefix     = "urn:titanops:problem:"
-	problemContentType    = "application/problem+json"
-	requestIDHeader       = "X-Request-Id"
+	// Added in 4b-2.
+	CodeInvalidCursor         = "invalid_cursor"
+	CodePaginationUnavailable = "pagination_unavailable"
+	CodeStateConflict         = "state_conflict"
+	CodeIdempotencyKeyReuse   = "idempotency_key_reuse"
+	CodePreconditionFailed    = "precondition_failed"
+	CodePreconditionRequired  = "precondition_required"
+	problemTypePrefix         = "urn:titanops:problem:"
+	problemContentType        = "application/problem+json"
+	requestIDHeader           = "X-Request-Id"
 )
 
 // problemTitles holds the fixed English title of each code. Clients match on code, not title.
@@ -49,6 +56,13 @@ var problemTitles = map[string]string{
 	CodeNotReady:          "Not ready",
 	CodeAuthNotConfigured: "Authentication is not configured",
 	CodeNotImplemented:    "Not implemented",
+
+	CodeInvalidCursor:         "Invalid cursor",
+	CodePaginationUnavailable: "Pagination is not available",
+	CodeStateConflict:         "State conflict",
+	CodeIdempotencyKeyReuse:   "Idempotency key reuse",
+	CodePreconditionFailed:    "Precondition failed",
+	CodePreconditionRequired:  "Precondition required",
 }
 
 // FieldError is one entry of Problem.Errors.

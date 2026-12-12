@@ -16,8 +16,26 @@ decision state: **Decided** (the owner chose it, with the source), **Agreed in p
 headers on the legacy `/api/*` aliases, and an OpenAPI conformance test that runs in CI (`gateway/openapi_conformance_test.go`). Planned routes
 answer `501` (`not_implemented`).
 
-**Not built (⚪, PR 4b-2 and later):** cursor pagination (`page_size` and `cursor` are rejected with `400` for now, so a list returns every match),
-`Idempotency-Key`, `ETag` and `If-Match` (accepted and ignored), the `RateLimit-*` headers, OIDC, the events store, actions and approvals (F4).
+**What F2.4b PR 4b-2 built (🟡, unit tests only, not run on a cluster):** cursor pagination on the three collections that exist (incidents, actions, audit
+entries) with the HMAC-signed, filter-bound, 24 hour cursor of [section 6](#6-pagination-filtering-sorting) (`gateway/cursor.go`), `Idempotency-Key` required on
+approve, reject, pause and resume with an in-memory store (`gateway/idempotency.go`), and `ETag`, `If-None-Match` and `If-Match` (`gateway/etag.go`).
+Details that the standard leaves open, as built:
+
+- The cursor key comes from `TITANOPS_GATEWAY_CURSOR_KEY` (at least 32 bytes). Without a valid key the three paginated routes answer
+  `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list.
+- An `ETag` is served where a single action is read today: `GET /v1/actions/{action_id}/explanation` (the `getAction` route is still planned) and the
+  approve and reject responses. The tag is a hash of the `/v1` action, so any visible change changes it. Approve requires `If-Match` (`428`), reject accepts it.
+  A mismatch is `412`. Comparison is strong: `*` and weak tags never match. The check and the change run under one lock, so two operators holding the same
+  tag cannot both win. Modules have no single-resource `GET`, so pause and resume carry no ETag. Undo is planned.
+- The idempotency key is stored per identity. The request fingerprint covers the route, the path, the query, `If-Match`, `Content-Type` and the body, so a key
+  reused on another route or with another body is `409 idempotency_key_reuse`. Because `If-Match` is in the fingerprint and a `4xx` is stored, a `428` or `412`
+  under a key is replayed for that exact request, and the client uses a new key after fixing the request.
+- The store holds at most 10000 keys. When it is full, expired keys go first, then the oldest finished key (its replay protection ends early). If every key is in
+  flight the gateway answers `503 not_ready`. It also keeps no response above 64 KiB. All of this is in gateway memory: lost on restart, not shared across
+  replicas (⚪ durable store in F3.6).
+- Unchanged: the legacy `/api/*` routes have no pagination, no idempotency key and no ETag.
+
+**Not built (⚪):** the `RateLimit-*` headers, OIDC, the events store, actions and approvals (F4), single-resource `GET` for incidents and actions.
 The legacy `/api/info` and `/api/modules/health` live in `cmd/titanops`, not in the gateway package: `/v1/info` answers `503 not_ready` until
 `cmd/titanops` calls `SetInfoProvider` (follow-up), and `/v1/modules/health` serves the gateway's seeded health store.
 In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
@@ -192,7 +210,8 @@ skips or repeats rows when new rows arrive.
 | Sorting | `sort` with a field name and an optional `-` prefix for descending, for example `sort=-detected_at`. Each collection lists the sortable fields (a small closed set) and a default. Ties break by id. Free-form sort expressions are not accepted |
 | Free text search | Not in v1 |
 
-Today (🟡): `GET /api/actions` takes `limit` (no maximum) and `since`. `/api/correlations` takes `window`. `/api/audit` takes `since`,
+🟡 Built in PR 4b-2 for incidents, actions and audit entries (see the top of this document for the key and the failure mode). The legacy routes did this:
+`GET /api/actions` takes `limit` (no maximum) and `since`. `/api/correlations` takes `window`. `/api/audit` takes `since`,
 `module`, `action_type`. None paginates, and all three return everything that matches. `/v1` closes that.
 
 ## 7. Idempotency and conditional requests
@@ -373,7 +392,7 @@ Other changes that apply to every migrated route:
 - `confidence` is an integer 0 to 100 on every resource (incident, action, explanation, audit entry). The action and audit stores keep a float 0 to 1. The gateway converts only at the `/v1` edge, `round(value * 100)` clamped to 0..100. The legacy routes still return the float.
 - `timestamp` becomes `time` on actions and audit entries. `operator_id` becomes `identity` on audit entries. `incident_id` becomes `id`. `explanation` keeps `timestamp`.
 - Health states are `healthy`, `degraded`, `unhealthy` (`operational` becomes `healthy`, `unavailable` becomes `unhealthy`).
-- Unknown query parameters are `400`. `page_size` and `cursor` are `400` until 4b-2. The list filters in the OpenAPI file work (`sort`, `time_after`, `detected_after`, `module`, `outcome`, `min_confidence`, `action_type`). Defaults are `-time` and `-detected_at`, newest first (the legacy `actions` route returned oldest first).
+- Unknown query parameters are `400`. `page_size` and `cursor` work since 4b-2 on the three collections. The list filters in the OpenAPI file work (`sort`, `time_after`, `detected_after`, `module`, `outcome`, `min_confidence`, `action_type`). Defaults are `-time` and `-detected_at`, newest first (the legacy `actions` route returned oldest first).
 - Bare arrays become `{ "items": [...] }`.
 - A `/api` request after the cut-over gets `404`.
 - The dashboard (`dashboard/`) calls `/api/*` today and keeps doing so until F2.4c. The generated client switches it in one change.
