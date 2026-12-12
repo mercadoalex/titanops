@@ -16,6 +16,11 @@ exceptions:
   # workspace module from 1.22 to 1.26 and moving client-go past v0.29, a change with its own review.
   # A smaller bump does not help. x/net v0.23.0 fixes GO-2024-2687 but, measured with govulncheck
   # v1.10.0, exposes four more reachable findings (GO-2026-4918, -5026, -6610, x/text GO-2026-5970).
+  - id: GO-2026-7052
+    tool: govulncheck
+    reason: "x/net v0.17.0 via client-go v0.29.0 (ReverseProxy trailers, http2 server). The stdlib part is fixed by Go 1.26.12; the x/net fix is v0.64.0 (go 1.26 workspace bump). Tracked in F1.12 follow-up"
+    owner: "@mercadoalex"
+    expires: 2027-01-31
   - id: GO-2026-6617
     tool: govulncheck
     reason: "x/net v0.17.0 via client-go v0.29.0. Fix needs x/net v0.60.0 (go 1.26 workspace bump). Tracked in F1.12 follow-up"
