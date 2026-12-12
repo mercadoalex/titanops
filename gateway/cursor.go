@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -61,7 +62,13 @@ var (
 	ErrCursorKeyWeak     = errors.New("cursor key is too weak")
 )
 
-const minCursorKeyDistinct = 16
+const (
+	minCursorKeyDistinct = 16
+	// minCursorKeyEntropy is the Shannon entropy floor in bits per byte. Random 32 byte keys
+	// in raw, hex and base64 form sit well above it (about 3.7 to 4.9), so it never refuses
+	// one. It only refuses keys whose bytes are heavily skewed.
+	minCursorKeyEntropy = 2.5
+)
 
 // weakKeyPlaceholders are values that show up as sample or default keys. A key that is one
 // of them, repeated, is refused. Compared in lower case.
@@ -70,11 +77,13 @@ var weakKeyPlaceholders = []string{
 	"dummy", "todo", "xxxx", "0000", "1234", "abcd", "qwerty",
 }
 
-// ValidateCursorKey reports why key cannot sign cursors, or nil. It checks the length
-// (MinCursorKeyBytes), then the weak patterns: a single repeated byte, a short repeating
-// pattern (period of 4 or less), a placeholder such as "changeme" repeated, and fewer than
-// 16 distinct byte values. A key that is valid hex counts its distinct values after
-// decoding, so a random 32 byte key passes in raw, hex and base64 form. The returned error
+// ValidateCursorKey reports why key cannot sign cursors, or nil. It is a sanity check
+// against obviously weak keys. It is not proof of entropy: a readable key such as
+// "abcdefghijklmnopqrstuvwxyz012345" passes. It checks the length (MinCursorKeyBytes), then
+// the weak patterns: a single repeated byte, a short repeating pattern (period of 4 or
+// less), a placeholder such as "changeme" repeated, fewer than 16 distinct byte values and
+// a Shannon entropy under 2.5 bits per byte. A key that is valid hex is measured after
+// decoding too, so a random 32 byte key passes in raw, hex and base64 form. The returned error
 // is one of ErrCursorKeyUnset, ErrCursorKeyTooShort and ErrCursorKeyWeak, wrapped with
 // the rule. It never echoes the key.
 func ValidateCursorKey(key []byte) error {
@@ -102,7 +111,33 @@ func ValidateCursorKey(key []byte) error {
 	if distinct < minCursorKeyDistinct {
 		return fmt.Errorf("%w: fewer than %d distinct byte values", ErrCursorKeyWeak, minCursorKeyDistinct)
 	}
+	ent := shannonEntropy(key)
+	if dec, err := hex.DecodeString(string(key)); err == nil {
+		ent = max(ent, shannonEntropy(dec))
+	}
+	if ent < minCursorKeyEntropy {
+		return fmt.Errorf("%w: fewer than %.1f bits of entropy per byte", ErrCursorKeyWeak, minCursorKeyEntropy)
+	}
 	return nil
+}
+
+// shannonEntropy returns the Shannon entropy of b in bits per byte.
+func shannonEntropy(b []byte) float64 {
+	if len(b) == 0 {
+		return 0
+	}
+	var count [256]int
+	for _, c := range b {
+		count[c]++
+	}
+	h := 0.0
+	for _, n := range count {
+		if n > 0 {
+			p := float64(n) / float64(len(b))
+			h -= p * math.Log2(p)
+		}
+	}
+	return h
 }
 
 func distinctBytes(b []byte) int {

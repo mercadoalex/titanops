@@ -359,7 +359,7 @@ func TestStrongRandomCursorKeysAlwaysPass(t *testing.T) {
 			"base64url": base64.RawURLEncoding.EncodeToString(raw),
 		} {
 			// Random draws can be weak by chance (all bytes equal). Skip degenerate draws.
-			if distinctBytes(raw) < 16 || hasPeriod(raw, 4) {
+			if distinctBytes(raw) < 16 || hasPeriod(raw, 4) || shannonEntropy(raw) < 3.5 {
 				rt.Skip()
 			}
 			if err := ValidateCursorKey([]byte(key)); err != nil {
@@ -375,6 +375,44 @@ func TestStrongRandomCursorKeysAlwaysPass(t *testing.T) {
 				t.Fatalf("crypto/rand key refused: %v", err)
 			}
 		}
+	}
+}
+
+// The entropy floor must have wide margin under random keys. 100000 draws, three encodings.
+func TestEntropyFloorNeverRejectsRandomKeys(t *testing.T) {
+	lowest := 99.0
+	for i := 0; i < 100000; i++ {
+		raw := make([]byte, 32)
+		_, _ = rand.Read(raw)
+		for _, key := range []string{hex.EncodeToString(raw), base64.StdEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw)} {
+			if e := shannonEntropy([]byte(key)); e < lowest {
+				lowest = e
+			}
+			if err := ValidateCursorKey([]byte(key)); err != nil {
+				t.Fatalf("random key refused: %v", err)
+			}
+		}
+	}
+	if lowest < minCursorKeyEntropy+0.5 {
+		t.Errorf("lowest random key entropy %.2f is too close to the floor %.1f", lowest, minCursorKeyEntropy)
+	}
+}
+
+// 16 distinct bytes, no short period and no placeholder, but one byte dominates.
+func TestCursorKeyWithSkewedBytesIsRefused(t *testing.T) {
+	key := strings.Repeat("a", 25) + "bcdefghijklmnop"
+	if distinctBytes([]byte(key)) < minCursorKeyDistinct {
+		t.Fatal("test key must pass the distinct check")
+	}
+	if err := ValidateCursorKey([]byte(key)); !errors.Is(err, ErrCursorKeyWeak) || !strings.Contains(err.Error(), "entropy") {
+		t.Errorf("skewed key: %v", err)
+	}
+}
+
+// Documented limit: the check is not proof of entropy. A readable key can pass.
+func TestCursorKeyCheckIsOnlyASanityCheck(t *testing.T) {
+	if err := ValidateCursorKey([]byte("abcdefghijklmnopqrstuvwxyz012345")); err != nil {
+		t.Errorf("documented as passing: %v", err)
 	}
 }
 
@@ -405,5 +443,55 @@ func TestCursorKeyEntropyMutation(t *testing.T) {
 	defer func() { allowWeakCursorKeyForTest = false }()
 	if newCursorCodec([]byte(strings.Repeat("changeme", 4))) == nil {
 		t.Fatal("mutation did not take effect: the entropy tests prove nothing")
+	}
+}
+
+// Legacy /api/overrides and /v1 approve race on the same actions through the HTTP routes.
+// Exactly one wins each action and exactly one audit entry exists. Run under -race.
+func TestConcurrentLegacyVersusV1DecisionOnSameAction(t *testing.T) {
+	const n = 30
+	gw, mux := raceGateway(t, n)
+	var wg sync.WaitGroup
+	var legacyWins, v1Wins atomic.Int32
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("p-%d", i)
+		etag := currentETag(mux, id)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			switch c := legacyDecision(mux, "operator-alice", "approve", id).Code; c {
+			case 200:
+				legacyWins.Add(1)
+			case 409:
+			default:
+				t.Errorf("legacy status %d", c)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			switch c := send(mux, "POST", "/v1/actions/"+id+"/approve", "operator-bob", "", http.Header{"If-Match": {etag}}).Code; c {
+			case 200:
+				v1Wins.Add(1)
+			case 409, 412:
+			default:
+				t.Errorf("v1 status %d", c)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if legacyWins.Load()+v1Wins.Load() != n {
+		t.Errorf("legacy wins %d, v1 wins %d, want %d decisions in total", legacyWins.Load(), v1Wins.Load(), n)
+	}
+	if got := len(overrideEntries(gw, "approve")); got != n {
+		t.Errorf("%d approve audit entries, want %d", got, n)
+	}
+	for i := 0; i < n; i++ {
+		if got := outcomeOf(gw, fmt.Sprintf("p-%d", i)); got != "success" {
+			t.Errorf("p-%d outcome %q", i, got)
+		}
 	}
 }

@@ -864,19 +864,20 @@ func (g *Gateway) v1ListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The audit store is append-only and entries have no id yet, so the position of an
-	// entry among the entries that match module and action_type (its sequence number)
-	// is its tie-break id. It is zero padded so that the text order is the numeric order.
+	// The tie-break id is the entry's own Seq, assigned by the audit store. It rises
+	// monotonically and does not change when other entries are evicted, so a cursor held
+	// across an eviction neither repeats nor skips a row. The eviction marker is Seq 0.
+	// It is zero padded so that the text order is the numeric order.
 	type row struct {
-		seq   int
+		seq   uint64
 		entry v1AuditEntry
 	}
 	var rows []row
-	for i, e := range g.audit.Query(r.Context(), AuditFilter{Module: module, ActionType: actionType}) {
+	for _, e := range g.audit.Query(r.Context(), AuditFilter{Module: module, ActionType: actionType}) {
 		if hasAfter && !e.Timestamp.After(after) {
 			continue
 		}
-		rows = append(rows, row{i, v1AuditEntry{
+		rows = append(rows, row{e.Seq, v1AuditEntry{
 			Time: utc(e.Timestamp), Module: e.Module, ActionType: e.ActionType,
 			TriggerEvent: e.TriggerEvent, Confidence: confidencePercent(e.Confidence),
 			Reasoning: e.Reasoning, Outcome: e.Outcome, Identity: e.OperatorID, RequestID: e.RequestID,

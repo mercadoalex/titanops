@@ -23,8 +23,10 @@ Details that the standard leaves open, as built:
 
 - The cursor key comes from `TITANOPS_GATEWAY_CURSOR_KEY` (at least 32 bytes). Without a valid key the three paginated routes answer
   `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list. A weak key is treated like a missing one (🟢 tested, in memory):
-  `ValidateCursorKey` refuses a single repeated byte, a repeating pattern of 4 bytes or less, a placeholder repeated (`changeme`, `password`, `secret`, `example`,
-  `test`, `1234`, `qwerty` and similar, case-insensitive) and fewer than 16 distinct byte values (for a hex key the decoded bytes are counted). The gateway still
+  `ValidateCursorKey` is a sanity check against obviously weak keys. It is not proof of entropy: a readable key such as `abcdefghijklmnopqrstuvwxyz012345` passes. It refuses
+  a single repeated byte, a repeating pattern of 4 bytes or less, a placeholder repeated (`changeme`, `password`, `secret`, `example`,
+  `test`, `1234`, `qwerty` and similar, case-insensitive), fewer than 16 distinct byte values and a Shannon entropy under 2.5 bits per byte (for a hex key the decoded
+  bytes are measured too). Random 32 byte keys in raw, hex and base64 form always pass (rapid and 100000 `crypto/rand` draws). The gateway still
   starts (fail closed, not fatal) and `cmd/titanops` logs an `ERROR` that says whether the key is unset, too short or too weak. The log never contains the key.
   A key from `openssl rand -hex 32` or `crypto/rand` always passes.
 - An `ETag` is served where a single action is read today: `GET /v1/actions/{action_id}/explanation` (the `getAction` route is still planned) and the
@@ -261,7 +263,7 @@ error.
 | Where | Rule |
 |---|---|
 | `GET` on a single resource that changes (action, module state) | Returns a strong `ETag`. `If-None-Match` gets `304` without body |
-| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. A decision on an action that is not `pending` is `409 state_conflict`. If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
+| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. A decision on an action that is not `pending` is `409 state_conflict`. Producers must emit outcome `pending` for every action that awaits a human (F4 wires this, 🟡: no code in this repository produces actions yet). If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
 | Collections | No ETag in v1 |
 | Responses carry `Cache-Control: no-store` | 🟡 already set by the gateway on every response (`setSecurityHeaders`). An ETag lets a client revalidate in a client-side cache, but intermediaries must not store |
 
@@ -485,10 +487,12 @@ Status of that rule (🟡, 4b-3):
 - Only an authenticated caller that was denied gets an entry. A `401`, a `429` and a planned route add none, so an anonymous caller cannot fill the trail. The
   per-identity rate limit still bounds a token that keeps calling a route it may not use (one entry per request, at most the identity burst and then the refill rate).
   The in-memory trail is capped (🟢 tested) at 100000 entries (`DefaultAuditCapacity`, one slot is the marker below). Entries with outcome `denied` may use at most a
-  quarter of the slots and go first, oldest first, so a denied flood cannot push out approvals, rejections, pauses, resumes or autonomous actions. Only when no denied
-  entry is left does the oldest other entry go. Eviction is visible: `GET /v1/audit-entries` sends `X-Audit-Evicted-Total` (entries evicted since start) and, once it
-  is above 0, the oldest entry is one marker (`action_type` `audit_evicted`, `outcome` `evicted`, the count in `reasoning`, updated in place). Pagination sequence
-  ids shift when entries are evicted, so a cursor held across an eviction can repeat or skip an entry. The store is still in memory, capped and not persistent. The
+  quarter of the slots and go first, oldest first, so a denied flood cannot push out approvals, rejections, pauses, resumes or autonomous actions. Pause and resume
+  entries have their own quarter share and go next, so a pause/resume flood only evicts older pause/resume entries. Only when neither class is left does the oldest other
+  entry (approve, reject, autonomous action) go. Eviction is visible: `GET /v1/audit-entries` sends `X-Audit-Evicted-Total` (entries evicted since start) and, once it
+  is above 0, the oldest entry is one marker (`action_type` `audit_evicted`, `outcome` `evicted`, the count in `reasoning`, updated in place). Every entry gets a
+  monotonic sequence number when it is recorded. It is the pagination tie-break id and does not change when other entries are evicted, so a cursor held across an
+  eviction neither repeats nor skips a row (🟢 tested). The marker is sequence 0 and carries the timestamp of the first entry ever evicted, so it does not move. The store is still in memory, capped and not persistent. The
   persistent hash-chained store is F3.6 and F3.7 (⚪). A rate limit of `0` disables that limit (`TITANOPS_GATEWAY_*`, see gateway-auth), and the audit cap is then what bounds
   memory.
 - The legacy `/api/audit` JSON is unchanged (`request_id` is not serialized there). A denied entry does appear in it with its outcome and `operator_id`.

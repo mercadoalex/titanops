@@ -1140,10 +1140,13 @@ components:
       type: string
       x-open-enum: true
       description: |
-        Today: `success`, `failed`, `rejected`, `paused`, plus `approved`, `resumed` and `denied` in audit entries. `denied` is
+        Today: `success`, `failed`, `rejected`, `paused`, `pending`, plus `approved`, `resumed`, `denied` and `evicted` in audit entries.
+        `pending` means the action awaits a human decision. It is the only outcome that approve and reject accept (any other is
+        `409 state_conflict`), so a producer must emit `pending` for every action that needs an operator. No code in this repository
+        produces it yet, F4 wires the producer (its proposed state is `proposed`, see below). `evicted` is the audit eviction marker. `denied` is
         a write that an authenticated caller made without the required scope (`403`). After F4 the state machine adds `proposed`, `approved`,
         `expired`, `executing`, `skipped`, `reverted`.
-      enum: [success, failed, rejected, paused, resumed, denied, proposed, approved, expired, executing, skipped, reverted]
+      enum: [success, failed, rejected, paused, pending, resumed, denied, evicted, proposed, approved, expired, executing, skipped, reverted]
     ReasoningChain:
       type: object
       required: [observation, analysis, action]

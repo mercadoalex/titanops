@@ -24,10 +24,11 @@ const (
 // auditNode is one stored entry. It sits in the ordered list of all entries and in either
 // the denied list or the other list, so that every eviction is O(1).
 type auditNode struct {
-	entry  AuditEntry
-	denied bool
-	all    *list.Element
-	class  *list.Element
+	entry   AuditEntry
+	denied  bool
+	control bool
+	all     *list.Element
+	class   *list.Element
 }
 
 // AuditStore provides thread-safe in-memory storage for audit trail entries.
@@ -43,17 +44,20 @@ type auditNode struct {
 // (ActionType "audit_evicted", Outcome "evicted") is returned first by Query and All. The
 // marker is updated in place, never appended per eviction.
 type AuditStore struct {
-	mu        sync.RWMutex
-	all       *list.List // *auditNode, oldest first
-	denied    *list.List // *auditNode of denied entries, oldest first
-	other     *list.List // *auditNode of every other entry, oldest first
-	capacity  int        // real slots are capacity-1
-	evicted   uint64
-	lastEvict time.Time
+	mu           sync.RWMutex
+	all          *list.List // *auditNode, oldest first
+	denied       *list.List // *auditNode of denied entries, oldest first
+	control      *list.List // *auditNode of pause and resume entries, oldest first
+	other        *list.List // *auditNode of every other entry, oldest first
+	capacity     int        // real slots are capacity-1
+	evicted      uint64
+	nextSeq      uint64    // last sequence number handed out, never reused
+	firstEvictTS time.Time // timestamp of the first evicted entry, fixed once set
 
 	// skipCap and skipDeniedFirst disable a guard. Test-only, to prove each one bites.
 	skipCap         bool
 	skipDeniedFirst bool
+	skipControlCap  bool
 }
 
 // AuditOption configures NewAuditStore.
@@ -71,7 +75,7 @@ func WithAuditCapacity(n int) AuditOption {
 
 // NewAuditStore creates a new empty audit store.
 func NewAuditStore(opts ...AuditOption) *AuditStore {
-	s := &AuditStore{all: list.New(), denied: list.New(), other: list.New(), capacity: DefaultAuditCapacity}
+	s := &AuditStore{all: list.New(), denied: list.New(), control: list.New(), other: list.New(), capacity: DefaultAuditCapacity}
 	for _, o := range opts {
 		o(s)
 	}
@@ -80,6 +84,15 @@ func NewAuditStore(opts ...AuditOption) *AuditStore {
 
 func (s *AuditStore) realCap() int   { return s.capacity - 1 }
 func (s *AuditStore) deniedCap() int { return max(1, s.realCap()/4) }
+
+// controlCap is the share of real slots that pause and resume entries may use before
+// their own oldest entries go, so a pause/resume flood cannot evict approvals.
+func (s *AuditStore) controlCap() int { return max(1, s.realCap()/4) }
+
+// isControl reports whether an entry is a pause or resume record.
+func isControl(e AuditEntry) bool {
+	return e.Outcome == "paused" || e.Outcome == "resumed"
+}
 
 // Evicted returns the number of entries evicted since start. It never decreases.
 func (s *AuditStore) Evicted() uint64 {
@@ -94,17 +107,25 @@ func (s *AuditStore) Capacity() int { return s.capacity }
 func (s *AuditStore) evict(l *list.List) {
 	n := l.Remove(l.Front()).(*auditNode)
 	s.all.Remove(n.all)
+	if s.evicted == 0 {
+		s.firstEvictTS = n.entry.Timestamp
+	}
 	s.evicted++
-	s.lastEvict = time.Now().UTC()
 }
 
-// add appends an entry and enforces the bounds. The caller holds the write lock.
+// add appends an entry and enforces the bounds. The caller holds the write lock. The
+// entry gets the next sequence number, which stays with it until it is evicted.
 func (s *AuditStore) add(e AuditEntry, denied bool) {
-	n := &auditNode{entry: e, denied: denied}
+	s.nextSeq++
+	e.Seq = s.nextSeq
+	n := &auditNode{entry: e, denied: denied, control: !denied && isControl(e)}
 	n.all = s.all.PushBack(n)
-	if denied {
+	switch {
+	case n.denied:
 		n.class = s.denied.PushBack(n)
-	} else {
+	case n.control && !s.skipControlCap:
+		n.class = s.control.PushBack(n)
+	default:
 		n.class = s.other.PushBack(n)
 	}
 	if s.skipCap {
@@ -113,29 +134,33 @@ func (s *AuditStore) add(e AuditEntry, denied bool) {
 	for !s.skipDeniedFirst && s.denied.Len() > s.deniedCap() {
 		s.evict(s.denied)
 	}
+	for !s.skipControlCap && s.control.Len() > s.controlCap() {
+		s.evict(s.control)
+	}
+	// Full: denied first, then pause and resume, then the rest, oldest first.
 	for s.all.Len() > s.realCap() {
-		if s.denied.Len() > 0 && !s.skipDeniedFirst {
+		switch {
+		case s.denied.Len() > 0 && !s.skipDeniedFirst:
 			s.evict(s.denied)
-		} else if s.other.Len() > 0 {
+		case s.control.Len() > 0:
+			s.evict(s.control)
+		case s.other.Len() > 0:
 			s.evict(s.other)
-		} else {
+		default:
 			s.evict(s.denied)
 		}
 	}
 }
 
-// marker returns the eviction marker, or false when nothing was evicted. It is stamped
-// with the time of the oldest kept entry so it sorts first by time.
+// marker returns the eviction marker, or false when nothing was evicted. It has Seq 0 and
+// the timestamp of the first entry ever evicted, both fixed, so its pagination position
+// does not move when more entries are evicted.
 func (s *AuditStore) marker() (AuditEntry, bool) {
 	if s.evicted == 0 {
 		return AuditEntry{}, false
 	}
-	ts := s.lastEvict
-	if f := s.all.Front(); f != nil {
-		ts = f.Value.(*auditNode).entry.Timestamp
-	}
 	return AuditEntry{
-		Timestamp:  ts,
+		Timestamp:  s.firstEvictTS,
 		ActionType: AuditEvictedAction,
 		Reasoning:  fmt.Sprintf("%d older audit entries were evicted because the in-memory audit store is capped at %d entries", s.evicted, s.capacity),
 		Outcome:    AuditEvictedOutcome,

@@ -16,7 +16,7 @@ Roles:
 | Role | Allowed |
 |---|---|
 | `viewer` | All `GET` routes: health, actions, correlations, audit, explain, OllinAI, `/api/info`, `/api/modules/health` |
-| `operator` | Everything a viewer can, plus `POST /api/overrides` (approve, reject, pause, resume). Approve and reject work only on a `pending` action (`409` otherwise). The legacy route has no `If-Match` until the dashboard moves to `/v1` (F2.4c, 🟡) and its audit entries are marked legacy |
+| `operator` | Everything a viewer can, plus `POST /api/overrides` (approve, reject, pause, resume). Approve and reject work only on a `pending` action (`409` otherwise). Producers must emit `pending` for actions awaiting a human (F4). The legacy route has no `If-Match` until the dashboard moves to `/v1` (F2.4c, 🟡) and its audit entries are marked legacy |
 
 ### Scopes (`/v1` routes)
 
@@ -88,7 +88,7 @@ Configuration file (a JSON list):
 |---|---|
 | `TITANOPS_GATEWAY_TOKENS_FILE` | Path to the JSON file. Preferred: mount it from a Kubernetes Secret. |
 | `TITANOPS_GATEWAY_TOKENS` | The same JSON inline. Takes effect only if no file is set. |
-| `TITANOPS_GATEWAY_CURSOR_KEY` | HMAC key that signs pagination cursors, at least 32 bytes (`openssl rand -hex 32`), the same on every replica. A weak key (one repeated byte, a repeating pattern of 4 bytes or less, a placeholder such as `changeme`, fewer than 16 distinct byte values) is refused like a missing one. Without a usable key, `GET /v1/incidents`, `/v1/actions` and `/v1/audit-entries` answer `503 pagination_unavailable` (fail closed, the gateway still starts) and the gateway logs an `ERROR` at start that says unset, too short or too weak, without echoing the key. Rotating it makes open cursors answer `400 invalid_cursor`. |
+| `TITANOPS_GATEWAY_CURSOR_KEY` | HMAC key that signs pagination cursors, at least 32 bytes (`openssl rand -hex 32`), the same on every replica. The check is a sanity check against obviously weak keys, not proof of entropy. A weak key (one repeated byte, a repeating pattern of 4 bytes or less, a placeholder such as `changeme`, fewer than 16 distinct byte values, under 2.5 bits of Shannon entropy per byte) is refused like a missing one. Without a usable key, `GET /v1/incidents`, `/v1/actions` and `/v1/audit-entries` answer `503 pagination_unavailable` (fail closed, the gateway still starts) and the gateway logs an `ERROR` at start that says unset, too short or too weak, without echoing the key. Rotating it makes open cursors answer `400 invalid_cursor`. |
 | `TITANOPS_GATEWAY_AUTH=disabled` | Turns authentication off. Accepted **only** when `TITANOPS_HTTP_ADDR` is a loopback address such as `127.0.0.1:8080`. Every request is then treated as operator `anonymous-dev`, and a warning is logged. |
 
 Local development:
