@@ -164,12 +164,13 @@ func TestV1ApproveRejectUseTheTokenIdentity(t *testing.T) {
 		t.Errorf("audit: %+v", last)
 	}
 
+	gw.actions.setOutcomeForTest("act-2", OutcomePending)
 	// A body cannot name another operator.
 	rec = send(mux, "POST", "/v1/actions/act-2/reject", "operator-bob", `{"operator_id":"operator-alice"}`, http.Header{"Content-Type": {"application/json"}})
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"unknown_field"`) {
 		t.Errorf("operator_id in body: %d %s", rec.Code, rec.Body.String())
 	}
-	if a, _ := gw.actions.Get(context.Background(), "act-2"); a.Outcome != "failed" {
+	if a, _ := gw.actions.Get(context.Background(), "act-2"); a.Outcome != "pending" {
 		t.Errorf("a rejected request changed state: %+v", a)
 	}
 	rec = send(mux, "POST", "/v1/actions/act-2/reject", "operator-bob", "", nil)

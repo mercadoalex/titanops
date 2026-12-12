@@ -58,7 +58,7 @@ func seededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	gw.actions.Add(ctx, AutonomousAction{
 		ID: seedActionID, Module: "earthworm", ActionType: "cordon_node", Confidence: 0.87,
 		Reasoning: ReasoningChain{Observation: "node not ready", Analysis: "kubelet down", Action: "cordon", Alternatives: []string{"wait"}},
-		Outcome:   "proposed", Timestamp: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC),
+		Outcome:   "pending", Timestamp: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC),
 	})
 	gw.actions.Add(ctx, AutonomousAction{
 		ID: "act-2", Module: "tlapix", ActionType: "block_egress", Confidence: 0.5,
@@ -68,7 +68,7 @@ func seededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	gw.audit.RecordAction(ctx, AutonomousAction{
 		ID: seedActionID, Module: "earthworm", ActionType: "cordon_node", Confidence: 0.87,
 		Reasoning: ReasoningChain{Observation: "node not ready", Analysis: "kubelet down", Action: "cordon"},
-		Outcome:   "proposed", Timestamp: time.Date(2030, 1, 2, 3, 4, 6, 0, time.UTC),
+		Outcome:   "pending", Timestamp: time.Date(2030, 1, 2, 3, 4, 6, 0, time.UTC),
 	})
 	in, extra := goldenIncident()
 	gw.correlations.SetOptions(events.Options{Now: fixedNow})
@@ -313,13 +313,15 @@ func currentETag(mux http.Handler, id string) string {
 }
 
 // checkBuiltOperations calls every built-legacy operation and validates the real response.
-func checkBuiltOperations(r reporter, sp *spec, mux http.Handler) {
+func checkBuiltOperations(r reporter, sp *spec, gw *Gateway, mux http.Handler) {
 	for _, op := range sp.operations() {
 		if op.Status != "built-legacy" {
 			continue
 		}
 		label := op.Method + " " + op.Path
 		var hdr http.Header
+		// Approve and reject both need a pending action: put the seed action back.
+		gw.actions.setOutcomeForTest(seedActionID, OutcomePending)
 		if op.Method == "POST" && op.Path == "/v1/actions/{action_id}/approve" {
 			hdr = http.Header{"If-Match": {currentETag(mux, seedActionID)}}
 		}
@@ -347,10 +349,59 @@ func checkBuiltOperations(r reporter, sp *spec, mux http.Handler) {
 		for _, e := range sp.check(schema, v, "body") {
 			r.Errorf("%s: %s (body %s)", label, e, strings.TrimSpace(rec.Body.String()))
 		}
+		checkReplayHeaders(r, sp, op, label, mux, rec, hdr)
 		// Every collection uses the {items} envelope, never a bare array.
 		if _, bare := v.([]any); bare {
 			r.Errorf("%s: bare array, want the {items} envelope", label)
 		}
+	}
+}
+
+// specHeader reports whether the 200 response of the operation documents a header.
+func specHeader(sp *spec, op operation, name string) bool {
+	node, ok := sp.responseNode(op, 200)
+	if !ok {
+		return false
+	}
+	hs, _ := node["headers"].(map[string]any)
+	_, ok = hs[name]
+	return ok
+}
+
+// checkReplayHeaders verifies the replay headers of idempotent operations (a replay sends
+// X-Original-Request-Id with the id of the first response and its own X-Request-Id) and
+// the audit eviction header.
+func checkReplayHeaders(r reporter, sp *spec, op operation, label string, mux http.Handler, first *httptest.ResponseRecorder, hdr http.Header) {
+	if op.Method == "GET" && op.Path == "/v1/audit-entries" {
+		if !specHeader(sp, op, auditEvictedHeader) {
+			r.Errorf("%s: the spec does not document %s", label, auditEvictedHeader)
+		}
+		if first.Header().Get(auditEvictedHeader) == "" {
+			r.Errorf("%s: no %s header", label, auditEvictedHeader)
+		}
+	}
+	if op.Method != "POST" {
+		return
+	}
+	if !specHeader(sp, op, replayedHeader) {
+		return
+	}
+	if !specHeader(sp, op, originalRequestIDHeader) {
+		r.Errorf("%s: the spec documents %s but not %s", label, replayedHeader, originalRequestIDHeader)
+	}
+	// The first call already used a fresh key. Send a request with a known key twice.
+	h := http.Header{}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	h.Set("Idempotency-Key", "conformance-replay-"+strings.ReplaceAll(label, " ", "")[:8]+fmt.Sprint(keyCounter.Add(1)))
+	a := sendRaw(mux, op.Method, concretePath(op.Path), "operator-alice", "", h)
+	b := sendRaw(mux, op.Method, concretePath(op.Path), "operator-alice", "", h)
+	if b.Header().Get(replayedHeader) != "true" {
+		return // a decision on a decided action conflicts instead of replaying, which is fine
+	}
+	if b.Header().Get(originalRequestIDHeader) != a.Header().Get(requestIDHeader) || b.Header().Get(requestIDHeader) == a.Header().Get(requestIDHeader) {
+		r.Errorf("%s: replay ids: original %q replay %q first %q", label, b.Header().Get(originalRequestIDHeader), b.Header().Get(requestIDHeader), a.Header().Get(requestIDHeader))
 	}
 }
 
@@ -374,7 +425,7 @@ func checkPlannedOperations(r reporter, sp *spec, mux http.Handler) {
 }
 
 // checkErrors exercises the error model and checks that each error is documented.
-func checkErrors(r reporter, sp *spec, mux http.Handler) {
+func checkErrors(r reporter, sp *spec, gw *Gateway, mux http.Handler) {
 	ops := map[string]operation{}
 	for _, op := range sp.operations() {
 		ops[op.Method+" "+op.Path] = op
@@ -429,6 +480,23 @@ func checkErrors(r reporter, sp *spec, mux http.Handler) {
 			}
 		}
 	}
+	// A decision on an action that is not pending is a documented 409.
+	gw.actions.setOutcomeForTest(seedActionID, OutcomePending)
+	if rec := send(mux, "POST", "/v1/actions/act-1/reject", "operator-alice", "", nil); rec.Code != 200 {
+		r.Errorf("reject of a pending action: %d", rec.Code)
+	}
+	for _, op := range []string{"approve", "reject"} {
+		h := http.Header{}
+		if op == "approve" {
+			h.Set("If-Match", currentETag(mux, seedActionID))
+		}
+		rec := send(mux, "POST", "/v1/actions/act-1/"+op, "operator-alice", "", h)
+		route := "POST /v1/actions/{action_id}/" + op
+		checkProblem(r, sp, op+" of a decided action", rec, 409, CodeStateConflict)
+		if o, ok := ops[route]; !ok || !sp.declares(o, 409) {
+			r.Errorf("the spec does not document 409 for %s", route)
+		}
+	}
 	rec := send(mux, "DELETE", "/v1/incidents", "viewer-vic", "", nil)
 	if rec.Header().Get("Allow") != "GET" {
 		r.Errorf("405 without Allow: %q", rec.Header().Get("Allow"))
@@ -470,7 +538,7 @@ func checkParameters(r reporter, sp *spec) {
 			if p, ok := paramOf(sp, op, "header", "If-Match"); !ok || p["required"] != true {
 				r.Errorf("%s: If-Match must be required", label)
 			}
-			for _, st := range []int{412, 428} {
+			for _, st := range []int{409, 412, 428} {
 				if !sp.declares(op, st) {
 					r.Errorf("%s: %d is not documented", label, st)
 				}
@@ -478,6 +546,9 @@ func checkParameters(r reporter, sp *spec) {
 		case "rejectAction":
 			if p, ok := paramOf(sp, op, "header", "If-Match"); !ok || p["required"] == true {
 				r.Errorf("%s: If-Match must be present and optional", label)
+			}
+			if !sp.declares(op, 409) {
+				r.Errorf("%s: 409 is not documented", label)
 			}
 		case "getActionExplanation":
 			if _, ok := paramOf(sp, op, "header", "If-None-Match"); !ok {
@@ -523,9 +594,9 @@ func TestOpenAPIConformance(t *testing.T) {
 	t.Run("parameters", func(t *testing.T) { checkParameters(t, sp) })
 	t.Run("scopes documented", func(t *testing.T) { checkScopesDocumented(t, sp) })
 	t.Run("authentication and scopes", func(t *testing.T) { checkAuth(t, sp, mux) })
-	t.Run("built-legacy operations", func(t *testing.T) { checkBuiltOperations(t, sp, mux) })
+	t.Run("built-legacy operations", func(t *testing.T) { checkBuiltOperations(t, sp, gw, mux) })
 	t.Run("planned operations", func(t *testing.T) { checkPlannedOperations(t, sp, mux) })
-	t.Run("error model", func(t *testing.T) { checkErrors(t, sp, mux) })
+	t.Run("error model", func(t *testing.T) { checkErrors(t, sp, gw, mux) })
 	t.Run("legacy aliases", func(t *testing.T) { checkLegacyAliases(t, sp) })
 }
 

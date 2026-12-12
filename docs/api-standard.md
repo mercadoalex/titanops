@@ -22,17 +22,32 @@ approve, reject, pause and resume with an in-memory store (`gateway/idempotency.
 Details that the standard leaves open, as built:
 
 - The cursor key comes from `TITANOPS_GATEWAY_CURSOR_KEY` (at least 32 bytes). Without a valid key the three paginated routes answer
-  `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list.
+  `503 pagination_unavailable` with `Retry-After`. They do not serve an unpaged list. A weak key is treated like a missing one (🟢 tested, in memory):
+  `ValidateCursorKey` is a sanity check against obviously weak keys. It is not proof of entropy: a readable key such as `abcdefghijklmnopqrstuvwxyz012345` passes. It refuses
+  a single repeated byte, a repeating pattern of 4 bytes or less, a placeholder repeated (`changeme`, `password`, `secret`, `example`,
+  `test`, `1234`, `qwerty` and similar, case-insensitive), fewer than 16 distinct byte values and a Shannon entropy under 2.5 bits per byte (for a hex key the decoded
+  bytes are measured too). Random 32 byte keys in raw, hex and base64 form always pass (rapid and 100000 `crypto/rand` draws). The gateway still
+  starts (fail closed, not fatal) and `cmd/titanops` logs an `ERROR` that says whether the key is unset, too short or too weak. The log never contains the key.
+  A key from `openssl rand -hex 32` or `crypto/rand` always passes.
 - An `ETag` is served where a single action is read today: `GET /v1/actions/{action_id}/explanation` (the `getAction` route is still planned) and the
   approve and reject responses. The tag is a hash of the `/v1` action, so any visible change changes it. Approve requires `If-Match` (`428`), reject accepts it.
-  A mismatch is `412`. Comparison is strong: `*` and weak tags never match. The check and the change run under one lock, so two operators holding the same
-  tag cannot both win. Modules have no single-resource `GET`, so pause and resume carry no ETag. Undo is planned.
+  A mismatch is `412`. Comparison is strong: `*` and weak tags never match. The check and the change run under one lock (in the override store, shared with the
+  legacy route), so two operators holding the same tag cannot both win.
+- Approve and reject follow a state machine (🟢 tested, in memory): only an action whose outcome is `pending` can be decided (`success` on approve, `rejected` on
+  reject). Every other outcome (`success`, `failed`, `rejected`, anything else) is final. A decision on such an action is `409 state_conflict` and changes
+  nothing, not even when reject is sent without `If-Match`. The change is an atomic compare-and-set in the action store and the audit entry is written only after it
+  succeeds. Exactly one of two racing decisions wins. The state lives in memory: a restart loses it until the persistent, hash-chained store (F3.6, F3.7). Modules have no single-resource `GET`, so pause and resume carry no ETag. Undo is planned.
 - The idempotency key is stored per identity. The request fingerprint covers the route, the path, the query, `If-Match`, `Content-Type` and the body, so a key
   reused on another route or with another body is `409 idempotency_key_reuse`. Because `If-Match` is in the fingerprint and a `4xx` is stored, a `428` or `412`
   under a key is replayed for that exact request, and the client uses a new key after fixing the request.
-- The store holds at most 10000 keys. When it is full, expired keys go first, then the oldest finished key (its replay protection ends early). If every key is in
-  flight the gateway answers `503 not_ready`. It also keeps no response above 64 KiB. All of this is in gateway memory: lost on restart, not shared across
-  replicas (⚪ durable store in F3.6).
+- Capacity is bounded per identity and overall (🟢 tested, in memory). One identity holds at most 1000 keys. At that quota the identity's own oldest finished key is
+  evicted (its replay protection ends early and no other identity is affected). If all of its keys are still running the call is `429 rate_limited` with
+  `Retry-After: 1`. The store holds at most 10000 keys. When it is full, expired keys go first, then the oldest finished key of the identity that holds the most keys
+  (only if that identity holds more keys than the caller, or is the caller). If nothing can be evicted the gateway answers `503 not_ready`. Evictions and quota
+  rejections are counted inside the gateway (not exported as a metric yet, ⚪). The store keeps no response above 64 KiB. All of this is in gateway memory: lost on
+  restart, not shared across replicas (⚪ durable store in F3.6).
+- A replay is a new request. Its `X-Request-Id`, and the `request_id` member of a stored `application/problem+json` body, are the replay's own ids. The
+  `X-Original-Request-Id` header carries the id of the first response. Other bodies are replayed byte for byte (🟢 tested).
 - Unchanged: the legacy `/api/*` routes have no pagination, no idempotency key and no ETag.
 
 **What F2.4b PR 4b-3 built (🟡, unit tests only, not run on a cluster):** the audit of denied writes ([section 15](#15-audit-fields)), the `RateLimit-*`
@@ -231,9 +246,10 @@ skips or repeats rows when new rows arrive.
 | Required on | Every `POST` that changes state: approve, reject, pause, resume, propose, undo. `400 validation_failed` when missing |
 | Not used on | `GET`. (There is no `PUT`, `PATCH` or `DELETE` in v1.) |
 | Scope | The key is stored per authenticated identity and route for **24 hours** |
-| Replay | Same key, same identity, same route, same body hash: the server returns the stored status and body without running the operation again, and adds `Idempotent-Replayed: true` |
+| Replay | Same key, same identity, same route, same body hash: the server returns the stored status and body without running the operation again, and adds `Idempotent-Replayed: true` and `X-Original-Request-Id: <id of the first response>`. `X-Request-Id` and the `request_id` of a problem body are the replay's own |
 | Mismatch | Same key and a different body or route: `409 idempotency_key_reuse` |
 | In flight | Same key while the first request is still running: `409 state_conflict` with `Retry-After: 1` |
+| Quota | At most 1000 keys per identity and 10000 overall. At the quota the identity's own oldest finished key is evicted. All keys running: `429 rate_limited` with `Retry-After: 1` |
 | Failures | A `5xx` is not stored, so the client can retry with the same key. A `4xx` is stored |
 | Storage | Needs durable state. In memory until F3.6 (PostgreSQL), which means keys are lost on restart and not shared across replicas ⚪ |
 
@@ -247,7 +263,7 @@ error.
 | Where | Rule |
 |---|---|
 | `GET` on a single resource that changes (action, module state) | Returns a strong `ETag`. `If-None-Match` gets `304` without body |
-| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
+| State-changing `POST` on an action (approve, reject, undo) | Accepts `If-Match` with the ETag the human saw. A decision on an action that is not `pending` is `409 state_conflict`. Producers must emit outcome `pending` for every action that awaits a human (F4 wires this, 🟡: no code in this repository produces actions yet). If the action changed since (for example it expired or another operator rejected it), `412 precondition_failed`. Required for approve (`428` when missing) so that nobody approves something other than what they read. This is the guard against approval races and some of [AI-6](threat-model.md) |
 | Collections | No ETag in v1 |
 | Responses carry `Cache-Control: no-store` | 🟡 already set by the gateway on every response (`setSecurityHeaders`). An ETag lets a client revalidate in a client-side cache, but intermediaries must not store |
 
@@ -384,7 +400,7 @@ for one release after `/v1` ships.
 | `/api/actions?limit&since` | GET | viewer | `GET /v1/actions?time_after=...` | `actions:read` | `limit` becomes `page_size` with a maximum. `since` becomes `time_after`. Paginated |
 | `/api/explain/{actionID}` | GET | viewer | `GET /v1/actions/{action_id}/explanation` | `actions:read` | Same fields (`action_id`, `module`, `confidence`, `reasoning`, `outcome`, `timestamp`). Today `reasoning` is returned as an object |
 | `/api/audit?since&module&action_type` | GET | viewer | `GET /v1/audit-entries?time_after&module&action_type` | `audit:read` | Paginated. Entries gain `id` (UUID v7), `request_id`, `identity`. See [audit fields](#15-audit-fields) |
-| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required. No body, or an optional `reason` |
+| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required, `409` if the action is not pending. The legacy route needs neither (see below). No body, or an optional `reason` |
 | `/api/overrides` `{operation:"reject"}` | POST | operator | `POST /v1/actions/{action_id}/reject` | `actions:reject` | Same. Optional `reason` |
 | `/api/overrides` `{operation:"pause"}` | POST | operator | `POST /v1/modules/{module_id}/pause` | `modules:pause` | Same. `operator_id` field removed from the body. The identity is the token |
 | `/api/overrides` `{operation:"resume"}` | POST | operator | `POST /v1/modules/{module_id}/resume` | `modules:resume` | Same |
@@ -392,6 +408,12 @@ for one release after `/v1` ships.
 | (none) | GET | viewer | `GET /v1/events`, `/v1/events/{event_id}` | `events:read` | ⚪ Planned, no store |
 | (none) | POST | operator or agent | `POST /v1/actions` | `actions:propose` | ⚪ Planned (F4) |
 | (none) | POST | operator | `POST /v1/actions/{action_id}/undo` | `actions:undo` | ⚪ Planned (F4) |
+
+**Legacy `/api/overrides` has no `If-Match` until F2.4c (🟡).** The dashboard (`dashboard/src/api/client.ts`, `postOverride`) sends neither `If-Match` nor
+`Idempotency-Key`, so the legacy route cannot require them without breaking it, and the dashboard cannot use `/v1` before F2.4c. Until then the legacy route
+approves and rejects through the same locked, state-checked store path as `/v1`: it cannot overwrite a decided action (plain-text `409`) and it cannot race a `/v1`
+decision. What it cannot do is prove that the operator saw the current state. Its audit entries carry the reasoning `operator override (legacy /api/overrides, no
+If-Match)`, so these decisions can be told apart. Pause and resume are unchanged. The route is removed at the sunset date, 2027-06-30.
 
 Other changes that apply to every migrated route:
 
@@ -464,7 +486,15 @@ Status of that rule (🟡, 4b-3):
   response) and a `reasoning` that names the missing scope. The `/v1/audit-entries` projection gains `request_id`, which is empty on other entries.
 - Only an authenticated caller that was denied gets an entry. A `401`, a `429` and a planned route add none, so an anonymous caller cannot fill the trail. The
   per-identity rate limit still bounds a token that keeps calling a route it may not use (one entry per request, at most the identity burst and then the refill rate).
-  The in-memory trail has no size bound yet (⚪ with F3.6).
+  The in-memory trail is capped (🟢 tested) at 100000 entries (`DefaultAuditCapacity`, one slot is the marker below). Entries with outcome `denied` may use at most a
+  quarter of the slots and go first, oldest first, so a denied flood cannot push out approvals, rejections, pauses, resumes or autonomous actions. Pause and resume
+  entries have their own quarter share and go next, so a pause/resume flood only evicts older pause/resume entries. Only when neither class is left does the oldest other
+  entry (approve, reject, autonomous action) go. Eviction is visible: `GET /v1/audit-entries` sends `X-Audit-Evicted-Total` (entries evicted since start) and, once it
+  is above 0, the oldest entry is one marker (`action_type` `audit_evicted`, `outcome` `evicted`, the count in `reasoning`, updated in place). Every entry gets a
+  monotonic sequence number when it is recorded. It is the pagination tie-break id and does not change when other entries are evicted, so a cursor held across an
+  eviction neither repeats nor skips a row (🟢 tested). The marker is sequence 0 and carries the timestamp of the first entry ever evicted, so it does not move. The store is still in memory, capped and not persistent. The
+  persistent hash-chained store is F3.6 and F3.7 (⚪). A rate limit of `0` disables that limit (`TITANOPS_GATEWAY_*`, see gateway-auth), and the audit cap is then what bounds
+  memory.
 - The legacy `/api/audit` JSON is unchanged (`request_id` is not serialized there). A denied entry does appear in it with its outcome and `operator_id`.
 - ⚪ Not built: an entry for a write that fails after authorization (validation `4xx`, `404`, `409`, `412`, `428`, `5xx`), entries for `401`, and the fields `id`,
   `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash` and `hash`. `request_id` is also absent from the entries of

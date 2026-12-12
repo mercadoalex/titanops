@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"sync"
 )
 
@@ -12,6 +11,11 @@ type OverrideStore struct {
 	pausedModules map[string]string // module ID → operator ID who paused it
 	audit         *AuditStore
 	actions       *ActionStore
+	decideMu      sync.Mutex // serializes check-then-change of approve and reject on every route
+
+	// Test-only switches, never set in production.
+	skipLock      bool   // disables decideMu
+	afterPrecheck func() // runs after the precheck passed, before the transition
 }
 
 // NewOverrideStore creates a new override store wired to the audit and action stores.
@@ -23,41 +27,57 @@ func NewOverrideStore(audit *AuditStore, actions *ActionStore) *OverrideStore {
 	}
 }
 
+// LegacyOverrideReasoning marks audit entries of decisions made through the legacy
+// /api/overrides route, which cannot enforce If-Match (docs/api-standard.md section 9).
+const LegacyOverrideReasoning = "operator override (legacy /api/overrides, no If-Match)"
+
 // ApproveAction approves a pending action and records the override in the audit trail.
+// It returns ErrActionNotFound or ErrActionNotPending and changes nothing in that case.
 func (s *OverrideStore) ApproveAction(ctx context.Context, actionID, operatorID string) error {
-	action, ok := s.actions.Get(ctx, actionID)
-	if !ok {
-		return fmt.Errorf("action %q not found", actionID)
-	}
-
-	s.actions.UpdateOutcome(ctx, actionID, "success", operatorID)
-
-	req := OverrideRequest{
-		ActionID:   actionID,
-		ModuleID:   action.Module,
-		Operation:  "approve",
-		OperatorID: operatorID,
-	}
-	s.audit.RecordOverride(ctx, req, "approved")
-	return nil
+	return s.Decide(ctx, actionID, operatorID, "approve", "operator override", nil)
 }
 
 // RejectAction cancels a pending action and records the override in the audit trail.
+// It returns ErrActionNotFound or ErrActionNotPending and changes nothing in that case.
 func (s *OverrideStore) RejectAction(ctx context.Context, actionID, operatorID string) error {
-	action, ok := s.actions.Get(ctx, actionID)
+	return s.Decide(ctx, actionID, operatorID, "reject", "operator override", nil)
+}
+
+// Decide runs approve or reject under the decide lock that the v1 and the legacy routes
+// share. precheck, when not nil, sees the current action under that lock and can refuse
+// the decision (for the If-Match check). The audit entry is written only after a
+// successful transition. operation is "approve" or "reject".
+func (s *OverrideStore) Decide(ctx context.Context, actionID, operatorID, operation, reasoning string, precheck func(AutonomousAction) error) error {
+	// skipLock exists so tests can prove the shared lock bites. Production never sets it.
+	if !s.skipLock {
+		s.decideMu.Lock()
+		defer s.decideMu.Unlock()
+	}
+	cur, ok := s.actions.Get(ctx, actionID)
 	if !ok {
-		return fmt.Errorf("action %q not found", actionID)
+		return ErrActionNotFound
 	}
-
-	s.actions.UpdateOutcome(ctx, actionID, "rejected", operatorID)
-
-	req := OverrideRequest{
+	if precheck != nil {
+		if err := precheck(cur); err != nil {
+			return err
+		}
+	}
+	if s.afterPrecheck != nil {
+		s.afterPrecheck()
+	}
+	to, auditOutcome := OutcomeApproved, "approved"
+	if operation == "reject" {
+		to, auditOutcome = OutcomeRejected, "rejected"
+	}
+	if _, err := s.actions.Transition(ctx, actionID, OutcomePending, to, operatorID); err != nil {
+		return err
+	}
+	s.audit.RecordOverrideNote(ctx, OverrideRequest{
 		ActionID:   actionID,
-		ModuleID:   action.Module,
-		Operation:  "reject",
+		ModuleID:   cur.Module,
+		Operation:  operation,
 		OperatorID: operatorID,
-	}
-	s.audit.RecordOverride(ctx, req, "rejected")
+	}, auditOutcome, reasoning)
 	return nil
 }
 

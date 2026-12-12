@@ -16,9 +16,13 @@ type AutonomousAction struct {
 	ActionType string         `json:"action_type"`
 	Confidence float64        `json:"confidence"`
 	Reasoning  ReasoningChain `json:"reasoning"`
-	Outcome    string         `json:"outcome"` // success, failed, rejected, paused
-	Timestamp  time.Time      `json:"timestamp"`
-	OverrideBy string         `json:"override_by,omitempty"`
+	// Outcome is one of success, failed, rejected, paused or pending. "pending" means the
+	// action awaits a human decision: producers must emit it for such actions, because
+	// approve and reject (POST /v1/actions/{id}/approve, /reject and the legacy
+	// /api/overrides) answer 409 on any other outcome. F4 wires the producer.
+	Outcome    string    `json:"outcome"`
+	Timestamp  time.Time `json:"timestamp"`
+	OverrideBy string    `json:"override_by,omitempty"`
 }
 
 // ReasoningChain provides explainability details for an autonomous action.
@@ -42,6 +46,9 @@ type AuditEntry struct {
 	// RequestID is kept out of the legacy /api/audit JSON (json:"-") so its output does
 	// not change. /v1/audit-entries projects it.
 	RequestID string `json:"-"`
+	// Seq is set by the AuditStore: a monotonic number that survives eviction of other
+	// entries. The eviction marker has Seq 0. It is not serialized.
+	Seq uint64 `json:"-"`
 }
 
 // AuditFilter allows filtering audit trail queries.

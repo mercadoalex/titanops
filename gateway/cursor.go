@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -52,16 +54,146 @@ type cursorCodec struct {
 	skipFilter bool
 }
 
-// newCursorCodec returns a codec for key, or nil when the key is shorter than
-// MinCursorKeyBytes.
-func newCursorCodec(key []byte) *cursorCodec {
+// Reasons ValidateCursorKey refuses a key. The messages name the rule and never contain
+// a byte of the key.
+var (
+	ErrCursorKeyUnset    = errors.New("cursor key is not set")
+	ErrCursorKeyTooShort = errors.New("cursor key is too short")
+	ErrCursorKeyWeak     = errors.New("cursor key is too weak")
+)
+
+const (
+	minCursorKeyDistinct = 16
+	// minCursorKeyEntropy is the Shannon entropy floor in bits per byte. Random 32 byte keys
+	// in raw, hex and base64 form sit well above it (about 3.7 to 4.9), so it never refuses
+	// one. It only refuses keys whose bytes are heavily skewed.
+	minCursorKeyEntropy = 2.5
+)
+
+// weakKeyPlaceholders are values that show up as sample or default keys. A key that is one
+// of them, repeated, is refused. Compared in lower case.
+var weakKeyPlaceholders = []string{
+	"changeme", "change-me", "password", "secret", "example", "placeholder", "test",
+	"dummy", "todo", "xxxx", "0000", "1234", "abcd", "qwerty",
+}
+
+// ValidateCursorKey reports why key cannot sign cursors, or nil. It is a sanity check
+// against obviously weak keys. It is not proof of entropy: a readable key such as
+// "abcdefghijklmnopqrstuvwxyz012345" passes. It checks the length (MinCursorKeyBytes), then
+// the weak patterns: a single repeated byte, a short repeating pattern (period of 4 or
+// less), a placeholder such as "changeme" repeated, fewer than 16 distinct byte values and
+// a Shannon entropy under 2.5 bits per byte. A key that is valid hex is measured after
+// decoding too, so a random 32 byte key passes in raw, hex and base64 form. The returned error
+// is one of ErrCursorKeyUnset, ErrCursorKeyTooShort and ErrCursorKeyWeak, wrapped with
+// the rule. It never echoes the key.
+func ValidateCursorKey(key []byte) error {
+	if len(key) == 0 {
+		return ErrCursorKeyUnset
+	}
 	if len(key) < MinCursorKeyBytes {
+		return fmt.Errorf("%w: need at least %d bytes", ErrCursorKeyTooShort, MinCursorKeyBytes)
+	}
+	if hasPeriod(key, 4) {
+		return fmt.Errorf("%w: a single byte or a pattern of at most 4 bytes repeats", ErrCursorKeyWeak)
+	}
+	lower := strings.ToLower(string(key))
+	for _, p := range weakKeyPlaceholders {
+		if isRepetition(lower, p) {
+			return fmt.Errorf("%w: it is a common placeholder repeated", ErrCursorKeyWeak)
+		}
+	}
+	distinct := distinctBytes(key)
+	if dec, err := hex.DecodeString(string(key)); err == nil {
+		if n := distinctBytes(dec); n > distinct {
+			distinct = n
+		}
+	}
+	if distinct < minCursorKeyDistinct {
+		return fmt.Errorf("%w: fewer than %d distinct byte values", ErrCursorKeyWeak, minCursorKeyDistinct)
+	}
+	ent := shannonEntropy(key)
+	if dec, err := hex.DecodeString(string(key)); err == nil {
+		ent = max(ent, shannonEntropy(dec))
+	}
+	if ent < minCursorKeyEntropy {
+		return fmt.Errorf("%w: fewer than %.1f bits of entropy per byte", ErrCursorKeyWeak, minCursorKeyEntropy)
+	}
+	return nil
+}
+
+// shannonEntropy returns the Shannon entropy of b in bits per byte.
+func shannonEntropy(b []byte) float64 {
+	if len(b) == 0 {
+		return 0
+	}
+	var count [256]int
+	for _, c := range b {
+		count[c]++
+	}
+	h := 0.0
+	for _, n := range count {
+		if n > 0 {
+			p := float64(n) / float64(len(b))
+			h -= p * math.Log2(p)
+		}
+	}
+	return h
+}
+
+func distinctBytes(b []byte) int {
+	var seen [256]bool
+	n := 0
+	for _, c := range b {
+		if !seen[c] {
+			seen[c] = true
+			n++
+		}
+	}
+	return n
+}
+
+// hasPeriod reports whether b repeats with some period of at most max bytes.
+func hasPeriod(b []byte, max int) bool {
+	for p := 1; p <= max; p++ {
+		ok := true
+		for i := p; i < len(b); i++ {
+			if b[i] != b[i-p] {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
+// isRepetition reports whether s is p repeated, the last copy possibly cut short.
+func isRepetition(s, p string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != p[i%len(p)] {
+			return false
+		}
+	}
+	return true
+}
+
+// newCursorCodec returns a codec for key, or nil when ValidateCursorKey refuses it.
+func newCursorCodec(key []byte) *cursorCodec {
+	if ValidateCursorKey(key) != nil && !allowWeakCursorKeyForTest {
 		return nil
 	}
 	return &cursorCodec{key: append([]byte(nil), key...), now: time.Now}
 }
 
-// cursorCodecFromEnv reads EnvCursorKey. It returns nil when the variable is unset or too short.
+// allowWeakCursorKeyForTest is a test-only switch that disables the entropy check so a
+// test can prove the check bites. Production never sets it. It is read by tests that run
+// sequentially.
+var allowWeakCursorKeyForTest bool
+
+// cursorCodecFromEnv reads EnvCursorKey. It returns nil when the variable is unset, too
+// short or too weak.
 func cursorCodecFromEnv(getenv func(string) string) *cursorCodec {
 	return newCursorCodec([]byte(getenv(EnvCursorKey)))
 }
@@ -139,11 +271,22 @@ func filterHash(route string, q url.Values) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// SetCursorKey sets the cursor signing key. A key shorter than MinCursorKeyBytes is
-// refused and the paginated routes keep answering 503. It reports whether the key was accepted.
+// SetCursorKey sets the cursor signing key. A key that ValidateCursorKey refuses is
+// not used and the paginated routes keep answering 503. It reports whether the key was accepted.
 func (g *Gateway) SetCursorKey(key []byte) bool {
 	g.cursors = newCursorCodec(key)
+	g.cursorKeyErr = ValidateCursorKey(key)
 	return g.cursors != nil
+}
+
+// CursorKeyProblem returns why the key in EnvCursorKey was refused at startup, or nil when
+// the gateway has a usable key. Check it with errors.Is against ErrCursorKeyUnset,
+// ErrCursorKeyTooShort and ErrCursorKeyWeak. The error never contains the key.
+func (g *Gateway) CursorKeyProblem() error {
+	if g.cursors != nil {
+		return nil
+	}
+	return g.cursorKeyErr
 }
 
 // CursorKeyConfigured reports whether the paginated /v1 routes can serve.
