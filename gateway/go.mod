@@ -2,12 +2,12 @@
 // Tag: gateway/v0.1.0
 module github.com/mercadoalex/titanops/gateway
 
-go 1.22.0
+go 1.23
 
 require (
 	github.com/mercadoalex/titanops/shared/titanops-events v0.0.0
 	gopkg.in/yaml.v3 v3.0.1
-	pgregory.net/rapid v1.1.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (
