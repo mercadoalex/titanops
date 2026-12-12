@@ -1,0 +1,1 @@
+{"type":"urn:titanops:problem:not-implemented","title":"Not implemented","status":501,"code":"not_implemented","detail":"This route is planned and not implemented yet.","instance":"/v1/events","request_id":"<request-id>"}

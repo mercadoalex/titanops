@@ -1,0 +1,1 @@
+{"type":"urn:titanops:problem:insufficient-scope","title":"Insufficient scope","status":403,"code":"insufficient_scope","detail":"The token does not hold the scope this route requires.","instance":"/v1/modules/earthworm/pause","request_id":"<request-id>","required_scope":"modules:pause"}

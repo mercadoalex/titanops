@@ -1,6 +1,8 @@
 # TitanOps API standard
 
-Status: **proposal**, written for F2.4a ([f2-contract-plan](f2-contract-plan.md), PR 4a). It changes no code. The machine-readable
+Status: **provisional**. Written for F2.4a ([f2-contract-plan](f2-contract-plan.md), PR 4a). On 2026-12-10 the owner accepted the proposals as
+provisional, so F2.4b implements them as written. They are **not Decided**: decisions A14 to A16 read "Proposed (provisional, owner accepted as
+provisional 2026-12-10)" in [decisions.md](decisions.md). The machine-readable
 description is [api/openapi/titanops-v1.yaml](../api/openapi/titanops-v1.yaml). The gateway implements the standard in F2.4b and
 the dashboard gets a generated TypeScript client in F2.4c.
 
@@ -8,8 +10,17 @@ Labels (same legend as [STATUS.md](STATUS.md)): 🟢 measured, 🟡 built (code 
 decision state: **Decided** (the owner chose it, with the source), **Agreed in principle** (direction chosen, details open) or
 **Proposed** (written here, not chosen). Proposed rules are in [decisions.md](decisions.md) as A14 to A16.
 
-**Nothing under `/v1` exists yet.** Today the gateway serves `/api/*` ([compatibility](#13-compatibility-with-todays-routes)). Every rule
-below is ⚪ until F2.4b ships, except where a row says the current gateway already does it (🟡).
+**What F2.4b PR 4b-1 built (🟡, unit tests only, not run on a cluster):** every `built-legacy` route under `/v1` (list in
+[section 13](#13-compatibility-with-todays-routes)), `problem+json` errors with `urn:titanops:problem:*` types, per-route scopes
+(`403 insufficient_scope`), the `{items}` envelope, `413`, `414`, `415`, strict JSON request bodies, security headers, no CORS, deprecation
+headers on the legacy `/api/*` aliases, and an OpenAPI conformance test that runs in CI (`gateway/openapi_conformance_test.go`). Planned routes
+answer `501` (`not_implemented`).
+
+**Not built (⚪, PR 4b-2 and later):** cursor pagination (`page_size` and `cursor` are rejected with `400` for now, so a list returns every match),
+`Idempotency-Key`, `ETag` and `If-Match` (accepted and ignored), the `RateLimit-*` headers, OIDC, the events store, actions and approvals (F4).
+The legacy `/api/info` and `/api/modules/health` live in `cmd/titanops`, not in the gateway package: `/v1/info` answers `503 not_ready` until
+`cmd/titanops` calls `SetInfoProvider` (follow-up), and `/v1/modules/health` serves the gateway's seeded health store.
+In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
 
 ## 1. Scope and principles
 
@@ -34,8 +45,8 @@ not cover the agent-to-core channel (gRPC with mTLS, F3.8) or module-local endpo
 | Open vs closed enums | Response enums that may grow are marked `x-open-enum: true` in the OpenAPI file. Clients treat unknown values as "other". Request enums are always closed | Proposed |
 | Deprecation signals | A deprecated route or field answers with `Deprecation: true` and `Sunset: <HTTP date>` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)), and a `Link: <url>; rel="successor-version"`. OpenAPI marks it `deprecated: true` | Proposed |
 | Minimum notice | A deprecated route stays for at least **one tagged release** and at least **90 days** after the release that announces it. Pre-1.0 (`VERSIONING.md` stays on `v0.x`) the 90 days may be shortened by an explicit note in the release notes | Proposed. The numbers are starting values |
-| Legacy `/api/*` | Kept for one release after `/v1` ships, then removed ([f2-contract-plan](f2-contract-plan.md) 4b). It carries the deprecation headers from the first `/v1` release | Decided in the plan, ⚪ |
-| OpenAPI is the source | The file is edited first. The Go handlers and the TypeScript client follow it. A CI check that the gateway matches the file is part of F2.4b | Agreed in principle, ⚪ |
+| Legacy `/api/*` | Kept for one release after `/v1` ships, then removed ([f2-contract-plan](f2-contract-plan.md) 4b). It carries the deprecation headers from the first `/v1` release. 4b-1 sets `Deprecation: true`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and `Link: <successor>; rel="successor-version"` on every legacy route. The date is about 6.5 months after 2026-12-10: it meets the 90 day minimum and leaves one tagged release and the dashboard switch (F2.4c) in between. Bodies and plain text errors of the legacy routes are unchanged | Decided in the plan. 🟡 headers built, removal ⚪ |
+| OpenAPI is the source | The file is edited first. The Go handlers and the TypeScript client follow it. A conformance test in the gateway module (`openapi_conformance_test.go`, run by `go test` in CI build-and-test) checks that the gateway matches the file | Agreed in principle. 🟡 test built (4b-1), client ⚪ |
 
 Unauthenticated operational routes (`/livez`, `/readyz`) are **not versioned**. They are for probes and their body is fixed.
 
@@ -129,7 +140,7 @@ gateway answers with `http.Error` plain text and the message sometimes contains 
 | `status` | The HTTP status, repeated |
 | `code` | **Stable machine-readable code**, `snake_case`. Clients match on `code`, never on `title` or `detail`. Codes are listed in the OpenAPI file and are part of the contract: adding one is additive, removing or repurposing one is breaking |
 | `detail` | Human text for this occurrence. Never contains secrets, tokens, stack traces, file paths, SQL, Kubernetes object names the caller cannot see, or the rejected value of a secret-like field |
-| `instance` | The request path, without the query string |
+| `instance` | The request path, without the query string. Omitted when the path is longer than 256 bytes or has a character outside `[A-Za-z0-9/._~-]`, because a path is attacker-controlled text (4b-1) |
 | `request_id` | The id the server also logs, so a user can quote it. UUID v7 |
 | `errors` | Optional list for field-level validation. Each entry has `field` (a JSON pointer or a query parameter name), `code`, `detail` |
 
@@ -138,19 +149,21 @@ Mapping (the plan's table, plus what the gateway does today):
 | Status | `code` examples | When | Today (🟡) |
 |---|---|---|---|
 | 400 | `validation_failed`, `invalid_id`, `invalid_cursor`, `malformed_body`, `unknown_field`, `identity_mismatch` | Malformed input | Plain text `400` |
-| 401 | `unauthenticated` | No or bad token. `WWW-Authenticate: Bearer realm="titanops"` | `401` plain text, header present |
-| 403 | `forbidden`, `insufficient_scope` | Valid token, missing scope. The body names the required scope. | `403` plain text |
+| 401 | `unauthenticated` | No or bad token. `WWW-Authenticate: Bearer realm="titanops"` | 🟡 `/v1` problem+json (4b-1). Legacy: plain text |
+| 403 | `forbidden`, `insufficient_scope` | Valid token, missing scope. The body names the required scope (`required_scope`). | 🟡 `/v1` built (4b-1). Legacy: plain text |
 | 404 | `not_found` | Unknown id or route. Also used when the caller may not know the resource exists | `404`, but also returned for any override error |
 | 405 | `method_not_allowed` | With an `Allow` header | `405` plain text |
 | 409 | `state_conflict`, `idempotency_key_reuse` | The resource is in a state that does not allow this, or a key was reused with a different body | none |
 | 412 | `precondition_failed` | `If-Match` did not match | none |
-| 413 | `body_too_large` | Body over the limit | `400` today (`MaxBytesReader` error shows as invalid body) |
-| 415 | `unsupported_media_type` | | none |
+| 413 | `body_too_large` | Body over the limit | 🟡 `/v1` built (4b-1). Legacy: `400` |
+| 414 | `uri_too_long` | URI over 4 KiB | 🟡 built (4b-1) |
+| 415 | `unsupported_media_type` | | 🟡 `/v1` built (4b-1) |
+| 501 | `not_implemented` | A route marked `x-status: planned`, after authentication. Never any data | 🟡 built (4b-1) |
 | 422 | `semantic_error` | Well-formed but not acceptable (for example approving an action that already expired) | none |
 | 428 | `precondition_required` | An `If-Match` is required and missing | none |
-| 429 | `rate_limited` | With `Retry-After` | 🟡 `429` with `Retry-After`, plain text |
+| 429 | `rate_limited` | With `Retry-After` | 🟡 `/v1` problem+json (4b-1). Legacy: plain text |
 | 500 | `internal_error` | Generic. The detail never describes the cause. The cause is in the server log with the `request_id` | n/a |
-| 503 | `not_ready`, `auth_not_configured` | `/readyz` failing, or authenticator not set (fails closed) | 🟡 `503` when no authenticator is set |
+| 503 | `not_ready`, `auth_not_configured` | `/readyz` failing, `/v1/info` with no info source, or authenticator not set (fails closed) | 🟡 `/v1` problem+json (4b-1) |
 
 Rules:
 
@@ -237,6 +250,8 @@ a fixed scope set by role until tokens can carry explicit scopes.
 The owner wants granular control. Today there are two roles (`viewer`, `operator`) and one route requires `operator` (🟡). The standard
 fixes **per-route scopes** now, so that the route table does not change when finer roles or OIDC arrive. **Proposed** (decision A16).
 
+Status: 🟡 enforced on every `/v1` route since 4b-1. The role to scope table is in [gateway-auth](gateway-auth.md#scopes-v1-routes). A planned route needs a valid token and no scope, because it serves nothing and no static token holds `actions:propose` or `actions:undo`.
+
 Scope names are `resource:permission`, lower-case. Each `/v1` operation lists the scopes it needs in `x-required-scopes`. A request is
 allowed when the caller holds **all** listed scopes (kept simple, no OR).
 
@@ -286,10 +301,10 @@ Standard additions, **Proposed**:
 | Limit | Value | State |
 |---|---|---|
 | Request body, override today | 16 KiB (`maxOverrideBodyBytes`) | 🟡 |
-| Request body, `/v1` default | 16 KiB for all `POST` routes unless the route says otherwise. Over the limit: `413 body_too_large` | Proposed |
+| Request body, `/v1` default | 16 KiB for all `POST` routes unless the route says otherwise. Over the limit: `413 body_too_large` | Proposed. 🟡 built (4b-1) |
 | Request headers | 16 KiB (`MaxHeaderBytes`) | 🟡 |
 | Header read timeout | 5 s (`ReadHeaderTimeout`) | 🟡 |
-| URL length | 4 KiB. Longer: `414` | Proposed |
+| URL length | 4 KiB. Longer: `414` | Proposed. 🟡 built (4b-1) |
 | `page_size` | 1 to 200, default 50 | Proposed |
 | Repeated filter values | 10 | Proposed |
 | Idempotency key length | 16 to 64 characters | Proposed |
@@ -355,6 +370,10 @@ for one release after `/v1` ships.
 Other changes that apply to every migrated route:
 
 - Errors become `problem+json`.
+- `confidence` is an integer 0 to 100 on every resource (incident, action, explanation, audit entry). The action and audit stores keep a float 0 to 1. The gateway converts only at the `/v1` edge, `round(value * 100)` clamped to 0..100. The legacy routes still return the float.
+- `timestamp` becomes `time` on actions and audit entries. `operator_id` becomes `identity` on audit entries. `incident_id` becomes `id`. `explanation` keeps `timestamp`.
+- Health states are `healthy`, `degraded`, `unhealthy` (`operational` becomes `healthy`, `unavailable` becomes `unhealthy`).
+- Unknown query parameters are `400`. `page_size` and `cursor` are `400` until 4b-2. The list filters in the OpenAPI file work (`sort`, `time_after`, `detected_after`, `module`, `outcome`, `min_confidence`, `action_type`). Defaults are `-time` and `-detected_at`, newest first (the legacy `actions` route returned oldest first).
 - Bare arrays become `{ "items": [...] }`.
 - A `/api` request after the cut-over gets `404`.
 - The dashboard (`dashboard/`) calls `/api/*` today and keeps doing so until F2.4c. The generated client switches it in one change.
@@ -419,16 +438,16 @@ stores the token.
 | `Cache-Control` | `no-store` | 🟡 |
 | `X-Content-Type-Options` | `nosniff` | 🟡 |
 | `X-Frame-Options` | `DENY` | 🟡 |
-| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` on API responses | Proposed |
-| `Strict-Transport-Security` | `max-age=31536000` when the gateway serves TLS itself or `TITANOPS_GATEWAY_BEHIND_TLS_PROXY=true` | Proposed |
-| `Referrer-Policy` | `no-referrer` | Proposed |
-| `Server`, `X-Powered-By` | Not set | Proposed |
-| `X-Request-Id` | The request id on every response | Proposed |
+| `Content-Security-Policy` | `default-src 'none'; frame-ancestors 'none'` on API responses | Proposed. 🟡 built (4b-1, also on legacy routes) |
+| `Strict-Transport-Security` | `max-age=31536000` when the gateway serves TLS itself or `TITANOPS_GATEWAY_BEHIND_TLS_PROXY=true` | Proposed. 🟡 built (4b-1) |
+| `Referrer-Policy` | `no-referrer` | Proposed. 🟡 built (4b-1) |
+| `Server`, `X-Powered-By` | Not set | Proposed. 🟡 built (4b-1) |
+| `X-Request-Id` | The request id on every response. A fresh UUID v7. A client-supplied value is ignored | Proposed. 🟡 built (4b-1) |
 
 **CORS: default none.** The gateway sends no `Access-Control-Allow-*` headers and answers cross-origin preflight (`OPTIONS`) with `405`.
 The dashboard is served from the same origin, or through a reverse proxy that makes it same-origin. An operator who must allow another
 origin configures an explicit list of origins, never `*`, never a reflected `Origin`, and never with credentials other than the header
-bearer token. That configuration option does not exist yet ⚪. Because authentication is a header and not a cookie, CORS is not a CSRF
+bearer token. That configuration option does not exist yet ⚪. 4b-1 answers every `OPTIONS` request with `405` before authentication and sets no `Access-Control-*` header (🟡). Because authentication is a header and not a cookie, CORS is not a CSRF
 defense here, and the standard does not rely on it for that. 🟡 (header-only bearer.)
 
 ## 17. Decisions and open questions
@@ -447,5 +466,6 @@ namespace), whether to expose `GET /v1/events` before PostgreSQL exists, and the
 
 ## 18. Validation of this document
 
-The OpenAPI file is checked as described in [api/openapi/README.md](../api/openapi/README.md). No CI job runs it yet. See that file for what was and
-was not validated.
+The OpenAPI file is checked by hand with Redocly ([api/openapi/README.md](../api/openapi/README.md), no CI job) and, since 4b-1, compared with
+the gateway code by `gateway/openapi_conformance_test.go`, which CI runs as part of `go test`. See the README for what each one checks and
+what neither does.

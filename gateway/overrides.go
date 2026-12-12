@@ -98,3 +98,11 @@ func (s *OverrideStore) IsModulePaused(_ context.Context, moduleID string) bool 
 	_, paused := s.pausedModules[moduleID]
 	return paused
 }
+
+// PausedBy returns the identity that paused the module, and whether it is paused.
+func (s *OverrideStore) PausedBy(_ context.Context, moduleID string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	by, paused := s.pausedModules[moduleID]
+	return by, paused
+}

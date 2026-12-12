@@ -237,11 +237,16 @@ func (rl *rateLimiter) clientIP(r *http.Request) string {
 	return host
 }
 
-func tooMany(w http.ResponseWriter, wait time.Duration) {
+// setRetryAfter sets Retry-After to wait, rounded up to whole seconds, at least 1.
+func setRetryAfter(w http.ResponseWriter, wait time.Duration) {
 	secs := int(math.Ceil(wait.Seconds()))
 	if secs < 1 {
 		secs = 1
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
+}
+
+func tooMany(w http.ResponseWriter, wait time.Duration) {
+	setRetryAfter(w, wait)
 	http.Error(w, "too many requests", http.StatusTooManyRequests)
 }

@@ -1,6 +1,6 @@
 # Gateway Authentication
 
-The platform's HTTP API (`/api/*`) requires a bearer token. Only `/healthz` is public, and it reveals nothing.
+The platform's HTTP API requires a bearer token: the `/v1` routes and the legacy `/api/*` aliases (deprecated, sunset 2027-06-30). Only `/healthz` is public, and it reveals nothing. `/livez` and `/readyz` are also public, and answer `501` until they are implemented.
 
 ## Behavior
 
@@ -17,6 +17,39 @@ Roles:
 |---|---|
 | `viewer` | All `GET` routes: health, actions, correlations, audit, explain, OllinAI, `/api/info`, `/api/modules/health` |
 | `operator` | Everything a viewer can, plus `POST /api/overrides` (approve, reject, pause, resume) |
+
+### Scopes (`/v1` routes)
+
+The `/v1` routes are authorized per **scope** ([api-standard §9](api-standard.md#9-authorization-scopes), decision A16, provisional). A token still
+carries one role. The gateway maps the role to scopes with a fixed table (`gateway/scopes.go`, `ScopesFor`), and each route lists the one scope it needs.
+
+| Scope | Route | `viewer` | `operator` |
+|---|---|---|---|
+| `health:read` | `GET /v1/info`, `GET /v1/modules/health` | yes | yes |
+| `incidents:read` | `GET /v1/incidents` | yes | yes |
+| `actions:read` | `GET /v1/actions`, `GET /v1/actions/{action_id}/explanation` | yes | yes |
+| `audit:read` | `GET /v1/audit-entries` | yes | yes |
+| `integrations:read` | `GET /v1/integrations/ollinai` | yes | yes |
+| `events:read` | `GET /v1/events` (planned, `501`) | yes | yes |
+| `modules:pause` | `POST /v1/modules/{module_id}/pause` | no | yes |
+| `modules:resume` | `POST /v1/modules/{module_id}/resume` | no | yes |
+| `actions:approve` | `POST /v1/actions/{action_id}/approve` | no | yes |
+| `actions:reject` | `POST /v1/actions/{action_id}/reject` | no | yes |
+| `actions:propose` | `POST /v1/actions` (planned, F4) | no | no |
+| `actions:undo` | `POST /v1/actions/{action_id}/undo` (planned, F4) | no | no |
+
+A planned route needs a valid token and no scope (it serves nothing). No scope executes an action, there is no wildcard and no admin scope.
+A valid token without the scope gets `403` with the problem code `insufficient_scope` and `required_scope` naming the scope. The legacy routes keep their
+role check (`/api/overrides` needs `operator`, the rest `viewer`), which is the same decision as the table.
+
+### Responses on `/v1`
+
+Errors are `application/problem+json` ([api-standard §5](api-standard.md#5-error-model)): `401` (`unauthenticated`, with `WWW-Authenticate`), `403`, `429` (`rate_limited`,
+with `Retry-After`) and `503` (`auth_not_configured`, when no authenticator is set). The detail text is fixed and never echoes the token or other input.
+Every response carries `X-Request-Id` (a new UUID v7), `Cache-Control: no-store`, `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`,
+`Referrer-Policy` and, when the gateway serves TLS or `TITANOPS_GATEWAY_BEHIND_TLS_PROXY=true`, `Strict-Transport-Security`. There is no CORS: no `Access-Control-*` header
+is sent and `OPTIONS` answers `405` before authentication. Request bodies are limited to 16 KiB (`413`), must be `application/json` (`415`) and are parsed strictly
+(unknown fields and trailing data are `400`). The URI is limited to 4 KiB (`414`). The rate limits and the failed-authentication limits apply to `/v1` as they do to `/api/*`.
 
 The audit trail records the **token's identity**. A client-supplied `operator_id` is never trusted: it may be left out, and if it is sent it must match the token's identity or the request is rejected with `400`.
 

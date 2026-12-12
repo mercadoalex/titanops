@@ -14,6 +14,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Role is the permission level of an authenticated caller.
@@ -228,25 +229,51 @@ func (a *Authenticator) authenticate(r *http.Request) (Identity, bool) {
 
 // Require wraps next so that it runs only for a caller whose role is at least min.
 // A missing or invalid token gets 401; a valid token with too low a role gets 403.
-// With no Authenticator the handler fails closed with 503.
+// With no Authenticator the handler fails closed with 503. Errors are plain text:
+// this is the legacy /api/* behavior. /v1 routes use requireScope.
 func (a *Authenticator) Require(min Role, next http.Handler) http.Handler {
+	return a.guard(min, "", false, next)
+}
+
+// requireScope wraps next so that it runs only for a caller whose role holds scope.
+// Errors are application/problem+json. A 403 names the missing scope.
+func (a *Authenticator) requireScope(scope string, next http.Handler) http.Handler {
+	return a.guard("", scope, true, next)
+}
+
+// guard is the single authentication, rate limit and authorization flow behind Require
+// and requireScope. min is a role floor ("" for none). scope is a required scope ("" for
+// none). problem selects the /v1 error format.
+func (a *Authenticator) guard(min Role, scope string, problem bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setSecurityHeaders(w)
 		if a == nil {
+			if problem {
+				writeProblem(w, r, http.StatusServiceUnavailable, CodeAuthNotConfigured, "The gateway has no authentication configured.")
+				return
+			}
 			http.Error(w, "authentication is not configured", http.StatusServiceUnavailable)
 			return
+		}
+		tooManyFn := func(wait time.Duration) {
+			if problem {
+				setRetryAfter(w, wait)
+				writeProblem(w, r, http.StatusTooManyRequests, CodeRateLimited, "Too many requests. Retry after the time in the Retry-After header.")
+				return
+			}
+			tooMany(w, wait)
 		}
 		ip := a.rl.clientIP(r)
 		if a.rl != nil {
 			// Block callers that keep failing before looking at their token at all.
 			if ok, wait := a.rl.fail.peek(ip); !ok {
 				log.Printf("auth: rate limited ip=%s reason=too_many_failed_auth path=%q", ip, r.URL.Path)
-				tooMany(w, wait)
+				tooManyFn(wait)
 				return
 			}
 			if ok, wait := a.rl.ip.take(ip); !ok {
 				log.Printf("auth: rate limited ip=%s reason=ip_rate path=%q", ip, r.URL.Path)
-				tooMany(w, wait)
+				tooManyFn(wait)
 				return
 			}
 		}
@@ -260,13 +287,17 @@ func (a *Authenticator) Require(min Role, next http.Handler) http.Handler {
 			log.Printf("auth: failed ip=%s claimed_identity=%s status=401 method=%s path=%q",
 				ip, claimedIdentity(r), r.Method, r.URL.Path)
 			w.Header().Set("WWW-Authenticate", `Bearer realm="titanops"`)
+			if problem {
+				writeProblem(w, r, http.StatusUnauthorized, CodeUnauthenticated, "A valid bearer token is required.")
+				return
+			}
 			http.Error(w, "authentication required", http.StatusUnauthorized)
 			return
 		}
 		if a.rl != nil {
 			if ok, wait := a.rl.identity.take(id.ID); !ok {
 				log.Printf("auth: rate limited ip=%s identity=%s reason=identity_rate path=%q", ip, id.ID, r.URL.Path)
-				tooMany(w, wait)
+				tooManyFn(wait)
 				return
 			}
 		}
@@ -274,6 +305,13 @@ func (a *Authenticator) Require(min Role, next http.Handler) http.Handler {
 			log.Printf("auth: forbidden ip=%s identity=%s status=403 role=%s required=%s method=%s path=%q",
 				ip, id.ID, id.Role, min, r.Method, r.URL.Path)
 			http.Error(w, "forbidden: requires role "+string(min), http.StatusForbidden)
+			return
+		}
+		if scope != "" && !id.Role.HasScope(scope) {
+			log.Printf("auth: forbidden ip=%s identity=%s status=403 role=%s required_scope=%s method=%s path=%q",
+				ip, id.ID, id.Role, scope, r.Method, r.URL.Path)
+			writeProblem(w, r, http.StatusForbidden, CodeInsufficientScope,
+				"The token does not hold the scope this route requires.", withScope(scope))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
@@ -291,6 +329,8 @@ func setSecurityHeaders(w http.ResponseWriter) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	h.Set("Referrer-Policy", "no-referrer")
 }
 
 // claimedIdentity returns the unverified identity a caller names in X-Titanops-Identity,
