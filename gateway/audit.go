@@ -1,22 +1,145 @@
 package gateway
 
 import (
+	"container/list"
 	"context"
+	"fmt"
 	"sync"
 	"time"
 )
 
+// Audit store bounds. The store is in memory, capped and not persistent: entries are lost
+// on restart. The persistent, hash-chained audit store is F3.6/F3.7.
+const (
+	// DefaultAuditCapacity is the most entries the store holds, including the eviction marker.
+	DefaultAuditCapacity = 100000
+	// minAuditCapacity keeps the denied sub-cap and the marker meaningful.
+	minAuditCapacity = 8
+	// AuditEvictedAction and AuditEvictedOutcome identify the marker entry.
+	AuditEvictedAction  = "audit_evicted"
+	AuditEvictedOutcome = "evicted"
+	auditEvictedHeader  = "X-Audit-Evicted-Total"
+)
+
+// auditNode is one stored entry. It sits in the ordered list of all entries and in either
+// the denied list or the other list, so that every eviction is O(1).
+type auditNode struct {
+	entry  AuditEntry
+	denied bool
+	all    *list.Element
+	class  *list.Element
+}
+
 // AuditStore provides thread-safe in-memory storage for audit trail entries.
+//
+// Retention policy. At most capacity entries are held, one slot of which is reserved for
+// a single eviction marker once anything was evicted. Entries with outcome "denied" may
+// use at most a quarter of the real slots. When that share is exceeded, or when the store
+// is full and a denied entry exists, the oldest denied entry goes first, so a flood of
+// denied writes cannot push out approvals, rejections, pauses, resumes or autonomous
+// actions. Only when no denied entry is left does the oldest other entry go.
+//
+// Eviction is visible: Evicted counts every evicted entry and the marker entry
+// (ActionType "audit_evicted", Outcome "evicted") is returned first by Query and All. The
+// marker is updated in place, never appended per eviction.
 type AuditStore struct {
-	mu      sync.RWMutex
-	entries []AuditEntry
+	mu        sync.RWMutex
+	all       *list.List // *auditNode, oldest first
+	denied    *list.List // *auditNode of denied entries, oldest first
+	other     *list.List // *auditNode of every other entry, oldest first
+	capacity  int        // real slots are capacity-1
+	evicted   uint64
+	lastEvict time.Time
+
+	// skipCap and skipDeniedFirst disable a guard. Test-only, to prove each one bites.
+	skipCap         bool
+	skipDeniedFirst bool
+}
+
+// AuditOption configures NewAuditStore.
+type AuditOption func(*AuditStore)
+
+// WithAuditCapacity sets the entry cap. Values below the minimum use the minimum.
+func WithAuditCapacity(n int) AuditOption {
+	return func(s *AuditStore) {
+		if n < minAuditCapacity {
+			n = minAuditCapacity
+		}
+		s.capacity = n
+	}
 }
 
 // NewAuditStore creates a new empty audit store.
-func NewAuditStore() *AuditStore {
-	return &AuditStore{
-		entries: make([]AuditEntry, 0),
+func NewAuditStore(opts ...AuditOption) *AuditStore {
+	s := &AuditStore{all: list.New(), denied: list.New(), other: list.New(), capacity: DefaultAuditCapacity}
+	for _, o := range opts {
+		o(s)
 	}
+	return s
+}
+
+func (s *AuditStore) realCap() int   { return s.capacity - 1 }
+func (s *AuditStore) deniedCap() int { return max(1, s.realCap()/4) }
+
+// Evicted returns the number of entries evicted since start. It never decreases.
+func (s *AuditStore) Evicted() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.evicted
+}
+
+// Capacity returns the entry cap.
+func (s *AuditStore) Capacity() int { return s.capacity }
+
+func (s *AuditStore) evict(l *list.List) {
+	n := l.Remove(l.Front()).(*auditNode)
+	s.all.Remove(n.all)
+	s.evicted++
+	s.lastEvict = time.Now().UTC()
+}
+
+// add appends an entry and enforces the bounds. The caller holds the write lock.
+func (s *AuditStore) add(e AuditEntry, denied bool) {
+	n := &auditNode{entry: e, denied: denied}
+	n.all = s.all.PushBack(n)
+	if denied {
+		n.class = s.denied.PushBack(n)
+	} else {
+		n.class = s.other.PushBack(n)
+	}
+	if s.skipCap {
+		return
+	}
+	for !s.skipDeniedFirst && s.denied.Len() > s.deniedCap() {
+		s.evict(s.denied)
+	}
+	for s.all.Len() > s.realCap() {
+		if s.denied.Len() > 0 && !s.skipDeniedFirst {
+			s.evict(s.denied)
+		} else if s.other.Len() > 0 {
+			s.evict(s.other)
+		} else {
+			s.evict(s.denied)
+		}
+	}
+}
+
+// marker returns the eviction marker, or false when nothing was evicted. It is stamped
+// with the time of the oldest kept entry so it sorts first by time.
+func (s *AuditStore) marker() (AuditEntry, bool) {
+	if s.evicted == 0 {
+		return AuditEntry{}, false
+	}
+	ts := s.lastEvict
+	if f := s.all.Front(); f != nil {
+		ts = f.Value.(*auditNode).entry.Timestamp
+	}
+	return AuditEntry{
+		Timestamp:  ts,
+		ActionType: AuditEvictedAction,
+		Reasoning:  fmt.Sprintf("%d older audit entries were evicted because the in-memory audit store is capped at %d entries", s.evicted, s.capacity),
+		Outcome:    AuditEvictedOutcome,
+	}, true
 }
 
 // RecordAction records an autonomous action in the audit trail.
@@ -33,7 +156,7 @@ func (s *AuditStore) RecordAction(_ context.Context, action AutonomousAction) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = append(s.entries, entry)
+	s.add(entry, false)
 }
 
 // RecordOverride records an operator override in the audit trail.
@@ -56,7 +179,7 @@ func (s *AuditStore) RecordOverrideNote(_ context.Context, req OverrideRequest, 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = append(s.entries, entry)
+	s.add(entry, false)
 }
 
 // OutcomeDenied is the outcome of a write that an authenticated caller was not allowed to make.
@@ -78,36 +201,50 @@ func (s *AuditStore) RecordDenied(_ context.Context, identity, scope, action, mo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries = append(s.entries, entry)
+	s.add(entry, true)
 }
 
-// Query returns audit entries matching the given filter.
+// Query returns audit entries matching the given filter, oldest first. When entries were
+// evicted the first element is the eviction marker, if it matches the filter.
 func (s *AuditStore) Query(_ context.Context, filter AuditFilter) []AuditEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	var result []AuditEntry
-	for _, entry := range s.entries {
+	match := func(entry AuditEntry) bool {
 		if !filter.Since.IsZero() && entry.Timestamp.Before(filter.Since) {
-			continue
+			return false
 		}
 		if filter.Module != "" && entry.Module != filter.Module {
-			continue
+			return false
 		}
 		if filter.ActionType != "" && entry.ActionType != filter.ActionType {
-			continue
+			return false
 		}
-		result = append(result, entry)
+		return true
+	}
+	var result []AuditEntry
+	if m, ok := s.marker(); ok && match(m) {
+		result = append(result, m)
+	}
+	for el := s.all.Front(); el != nil; el = el.Next() {
+		if entry := el.Value.(*auditNode).entry; match(entry) {
+			result = append(result, entry)
+		}
 	}
 	return result
 }
 
-// All returns all audit entries.
+// All returns all audit entries, with the eviction marker first when entries were evicted.
 func (s *AuditStore) All(_ context.Context) []AuditEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	result := make([]AuditEntry, len(s.entries))
-	copy(result, s.entries)
+	result := make([]AuditEntry, 0, s.all.Len()+1)
+	if m, ok := s.marker(); ok {
+		result = append(result, m)
+	}
+	for el := s.all.Front(); el != nil; el = el.Next() {
+		result = append(result, el.Value.(*auditNode).entry)
+	}
 	return result
 }

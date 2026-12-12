@@ -403,6 +403,7 @@ paths:
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Action" }
@@ -443,6 +444,7 @@ paths:
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Action" }
@@ -519,6 +521,7 @@ paths:
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleControlState" }
@@ -554,6 +557,7 @@ paths:
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleControlState" }
@@ -597,6 +601,7 @@ paths:
             RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
+            X-Audit-Evicted-Total: { $ref: "#/components/headers/AuditEvictedTotal" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditEntryPage" }
@@ -731,6 +736,17 @@ components:
     IdempotentReplayed:
       description: "`true` when the response is a stored replay of an earlier request with the same `Idempotency-Key`."
       schema: { type: string, const: "true" }
+    OriginalRequestId:
+      description: |
+        Sent only on a replay (`Idempotent-Replayed: true`). The `X-Request-Id` of the first response. On a replay
+        `X-Request-Id` and, for a problem body, `request_id` hold the id of the replay itself.
+      schema: { type: string }
+    AuditEvictedTotal:
+      description: |
+        Number of audit entries the in-memory store has evicted since start (it is capped, `DefaultAuditCapacity`
+        100000 entries). When it is above 0 the first entry of the oldest page is a marker with `action_type`
+        `audit_evicted` and `outcome` `evicted`. The persistent hash-chained store is F3.6 and F3.7 (⚪).
+      schema: { type: integer, minimum: 0 }
     RetryAfter:
       description: Seconds to wait before retrying.
       schema: { type: integer, minimum: 0 }
@@ -769,8 +785,12 @@ components:
         The response is stored per identity for 24 hours. The same key with the same route, path, query, `If-Match`,
         content type and body replays the stored response with `Idempotent-Replayed: true`. The same key with anything
         else is `409 idempotency_key_reuse`. The same key while the first request runs is `409 state_conflict` with
-        `Retry-After: 1`. A `5xx` is not stored, a `4xx` is. The store is in gateway memory, holds at most 10000 keys
-        (the oldest finished entry is evicted first) and is lost on restart.
+        `Retry-After: 1`. A `5xx` is not stored, a `4xx` is. A replay is a new request: its `X-Request-Id` and, for a
+        problem body, `request_id` are its own, and `X-Original-Request-Id` carries the id of the first response.
+        The store is in gateway memory and is lost on restart. It holds at most 10000 keys and at most 1000 per
+        identity. An identity at its quota loses its own oldest finished key (its replay protection ends early, no
+        other identity is affected). If all of its keys are still running the call is `429 rate_limited` with
+        `Retry-After: 1`. A full store evicts from the identity holding the most keys, else `503 not_ready`.
         ⚪ Planned routes (propose, undo) list this header but answer `501` and do not check it yet.
       schema: { type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]{16,64}$" }
     IfMatch:

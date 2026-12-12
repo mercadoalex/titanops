@@ -349,10 +349,59 @@ func checkBuiltOperations(r reporter, sp *spec, gw *Gateway, mux http.Handler) {
 		for _, e := range sp.check(schema, v, "body") {
 			r.Errorf("%s: %s (body %s)", label, e, strings.TrimSpace(rec.Body.String()))
 		}
+		checkReplayHeaders(r, sp, op, label, mux, rec, hdr)
 		// Every collection uses the {items} envelope, never a bare array.
 		if _, bare := v.([]any); bare {
 			r.Errorf("%s: bare array, want the {items} envelope", label)
 		}
+	}
+}
+
+// specHeader reports whether the 200 response of the operation documents a header.
+func specHeader(sp *spec, op operation, name string) bool {
+	node, ok := sp.responseNode(op, 200)
+	if !ok {
+		return false
+	}
+	hs, _ := node["headers"].(map[string]any)
+	_, ok = hs[name]
+	return ok
+}
+
+// checkReplayHeaders verifies the replay headers of idempotent operations (a replay sends
+// X-Original-Request-Id with the id of the first response and its own X-Request-Id) and
+// the audit eviction header.
+func checkReplayHeaders(r reporter, sp *spec, op operation, label string, mux http.Handler, first *httptest.ResponseRecorder, hdr http.Header) {
+	if op.Method == "GET" && op.Path == "/v1/audit-entries" {
+		if !specHeader(sp, op, auditEvictedHeader) {
+			r.Errorf("%s: the spec does not document %s", label, auditEvictedHeader)
+		}
+		if first.Header().Get(auditEvictedHeader) == "" {
+			r.Errorf("%s: no %s header", label, auditEvictedHeader)
+		}
+	}
+	if op.Method != "POST" {
+		return
+	}
+	if !specHeader(sp, op, replayedHeader) {
+		return
+	}
+	if !specHeader(sp, op, originalRequestIDHeader) {
+		r.Errorf("%s: the spec documents %s but not %s", label, replayedHeader, originalRequestIDHeader)
+	}
+	// The first call already used a fresh key. Send a request with a known key twice.
+	h := http.Header{}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	h.Set("Idempotency-Key", "conformance-replay-"+strings.ReplaceAll(label, " ", "")[:8]+fmt.Sprint(keyCounter.Add(1)))
+	a := sendRaw(mux, op.Method, concretePath(op.Path), "operator-alice", "", h)
+	b := sendRaw(mux, op.Method, concretePath(op.Path), "operator-alice", "", h)
+	if b.Header().Get(replayedHeader) != "true" {
+		return // a decision on a decided action conflicts instead of replaying, which is fine
+	}
+	if b.Header().Get(originalRequestIDHeader) != a.Header().Get(requestIDHeader) || b.Header().Get(requestIDHeader) == a.Header().Get(requestIDHeader) {
+		r.Errorf("%s: replay ids: original %q replay %q first %q", label, b.Header().Get(originalRequestIDHeader), b.Header().Get(requestIDHeader), a.Header().Get(requestIDHeader))
 	}
 }
 

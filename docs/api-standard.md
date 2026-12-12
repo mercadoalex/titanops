@@ -38,9 +38,14 @@ Details that the standard leaves open, as built:
 - The idempotency key is stored per identity. The request fingerprint covers the route, the path, the query, `If-Match`, `Content-Type` and the body, so a key
   reused on another route or with another body is `409 idempotency_key_reuse`. Because `If-Match` is in the fingerprint and a `4xx` is stored, a `428` or `412`
   under a key is replayed for that exact request, and the client uses a new key after fixing the request.
-- The store holds at most 10000 keys. When it is full, expired keys go first, then the oldest finished key (its replay protection ends early). If every key is in
-  flight the gateway answers `503 not_ready`. It also keeps no response above 64 KiB. All of this is in gateway memory: lost on restart, not shared across
-  replicas (⚪ durable store in F3.6).
+- Capacity is bounded per identity and overall (🟢 tested, in memory). One identity holds at most 1000 keys. At that quota the identity's own oldest finished key is
+  evicted (its replay protection ends early and no other identity is affected). If all of its keys are still running the call is `429 rate_limited` with
+  `Retry-After: 1`. The store holds at most 10000 keys. When it is full, expired keys go first, then the oldest finished key of the identity that holds the most keys
+  (only if that identity holds more keys than the caller, or is the caller). If nothing can be evicted the gateway answers `503 not_ready`. Evictions and quota
+  rejections are counted inside the gateway (not exported as a metric yet, ⚪). The store keeps no response above 64 KiB. All of this is in gateway memory: lost on
+  restart, not shared across replicas (⚪ durable store in F3.6).
+- A replay is a new request. Its `X-Request-Id`, and the `request_id` member of a stored `application/problem+json` body, are the replay's own ids. The
+  `X-Original-Request-Id` header carries the id of the first response. Other bodies are replayed byte for byte (🟢 tested).
 - Unchanged: the legacy `/api/*` routes have no pagination, no idempotency key and no ETag.
 
 **What F2.4b PR 4b-3 built (🟡, unit tests only, not run on a cluster):** the audit of denied writes ([section 15](#15-audit-fields)), the `RateLimit-*`
@@ -239,9 +244,10 @@ skips or repeats rows when new rows arrive.
 | Required on | Every `POST` that changes state: approve, reject, pause, resume, propose, undo. `400 validation_failed` when missing |
 | Not used on | `GET`. (There is no `PUT`, `PATCH` or `DELETE` in v1.) |
 | Scope | The key is stored per authenticated identity and route for **24 hours** |
-| Replay | Same key, same identity, same route, same body hash: the server returns the stored status and body without running the operation again, and adds `Idempotent-Replayed: true` |
+| Replay | Same key, same identity, same route, same body hash: the server returns the stored status and body without running the operation again, and adds `Idempotent-Replayed: true` and `X-Original-Request-Id: <id of the first response>`. `X-Request-Id` and the `request_id` of a problem body are the replay's own |
 | Mismatch | Same key and a different body or route: `409 idempotency_key_reuse` |
 | In flight | Same key while the first request is still running: `409 state_conflict` with `Retry-After: 1` |
+| Quota | At most 1000 keys per identity and 10000 overall. At the quota the identity's own oldest finished key is evicted. All keys running: `429 rate_limited` with `Retry-After: 1` |
 | Failures | A `5xx` is not stored, so the client can retry with the same key. A `4xx` is stored |
 | Storage | Needs durable state. In memory until F3.6 (PostgreSQL), which means keys are lost on restart and not shared across replicas ⚪ |
 
@@ -478,7 +484,13 @@ Status of that rule (🟡, 4b-3):
   response) and a `reasoning` that names the missing scope. The `/v1/audit-entries` projection gains `request_id`, which is empty on other entries.
 - Only an authenticated caller that was denied gets an entry. A `401`, a `429` and a planned route add none, so an anonymous caller cannot fill the trail. The
   per-identity rate limit still bounds a token that keeps calling a route it may not use (one entry per request, at most the identity burst and then the refill rate).
-  The in-memory trail has no size bound yet (⚪ with F3.6).
+  The in-memory trail is capped (🟢 tested) at 100000 entries (`DefaultAuditCapacity`, one slot is the marker below). Entries with outcome `denied` may use at most a
+  quarter of the slots and go first, oldest first, so a denied flood cannot push out approvals, rejections, pauses, resumes or autonomous actions. Only when no denied
+  entry is left does the oldest other entry go. Eviction is visible: `GET /v1/audit-entries` sends `X-Audit-Evicted-Total` (entries evicted since start) and, once it
+  is above 0, the oldest entry is one marker (`action_type` `audit_evicted`, `outcome` `evicted`, the count in `reasoning`, updated in place). Pagination sequence
+  ids shift when entries are evicted, so a cursor held across an eviction can repeat or skip an entry. The store is still in memory, capped and not persistent. The
+  persistent hash-chained store is F3.6 and F3.7 (⚪). A rate limit of `0` disables that limit (`TITANOPS_GATEWAY_*`, see gateway-auth), and the audit cap is then what bounds
+  memory.
 - The legacy `/api/audit` JSON is unchanged (`request_id` is not serialized there). A denied entry does appear in it with its outcome and `operator_id`.
 - ⚪ Not built: an entry for a write that fails after authorization (validation `4xx`, `404`, `409`, `412`, `428`, `5xx`), entries for `401`, and the fields `id`,
   `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash` and `hash`. `request_id` is also absent from the entries of

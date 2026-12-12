@@ -895,6 +895,8 @@ func (g *Gateway) v1ListAudit(w http.ResponseWriter, r *http.Request) {
 		out[i] = rw.entry
 		pos[i] = pageItem{Key: rw.entry.Time.UnixNano(), ID: fmt.Sprintf("%012d", rw.seq)}
 	}
+	// The store is capped (docs/api-standard.md section 15). The total makes eviction visible.
+	w.Header().Set(auditEvictedHeader, strconv.FormatUint(g.audit.Evicted(), 10))
 	servePage(g, w, r, "listAuditEntries", order == "-time", page, out, pos)
 }
 
