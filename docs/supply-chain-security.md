@@ -32,7 +32,7 @@ checksum en el mismo PR.
 
 | Herramienta | Versión | Cómo se obtiene |
 |---|---|---|
-| Go (toolchain del job) | 1.26.x | `actions/setup-go`, parche más reciente. Un toolchain viejo marca falsos hallazgos de la biblioteca estándar |
+| Go (toolchain del job) | 1.26.12 | `actions/setup-go`, versión exacta que corrige GO-2026-7049, 7051 y 7052; se sube con cada aviso de la biblioteca estándar. Un toolchain viejo marca falsos hallazgos de la biblioteca estándar |
 | `govulncheck` | v1.10.0 | `go install` (verificado por `sum.golang.org`) |
 | `go-licenses` | v1.6.0 | `go install` |
 | gitleaks | 8.30.1 | Binario de la release de GitHub, `sha256` fijado, `scripts/install-verified.sh` |
@@ -65,7 +65,7 @@ Comprobación rápida: `grep -rn 'uses:' .github/workflows | grep -vE '@[0-9a-f]
 
 | Id | Herramienta | Qué es | Por qué no se arregla ya |
 |---|---|---|---|
-| GO-2026-6617, GO-2026-6612, GO-2026-6611, GO-2026-6603 | govulncheck | `golang.org/x/net` v0.17.0 (HTTP/2) vía `k8s.io/client-go` v0.29.0 en `shared/titanops-k8s` y `modules/earthworm` | El arreglo es x/net v0.60.0, que exige `go 1.26`. Hay que subir la directiva `go` de los 15 módulos de 1.22 a 1.26 y mover client-go |
+| GO-2026-7052, GO-2026-6617, GO-2026-6612, GO-2026-6611, GO-2026-6603 | govulncheck | `golang.org/x/net` v0.17.0 (HTTP/2) vía `k8s.io/client-go` v0.29.0 en `shared/titanops-k8s` y `modules/earthworm` | El arreglo es x/net v0.60.0 (v0.64.0 para GO-2026-7052), que exige `go 1.26`. Hay que subir la directiva `go` de los 15 módulos de 1.22 a 1.26 y mover client-go |
 | GO-2024-2687 | govulncheck | Mismo módulo, versión arreglada v0.23.0 | Subir a v0.23.0 se probó: arregla este id pero deja alcanzables otros cuatro (GO-2026-4918, GO-2026-5026, GO-2026-6610 y GO-2026-5970 de `x/text`). Un parche menor empeora el resultado |
 | GHSA-587h-7wmj-h5pm | npm-audit | `launch-editor` vía `vite` 5.4.21, solo en el servidor de desarrollo, en Windows | Requiere vite >= 6.4.4 (cambio mayor de la herramienta de build) |
 
