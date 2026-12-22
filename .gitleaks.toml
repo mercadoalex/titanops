@@ -26,3 +26,17 @@ condition = "AND"
 paths = ['''gateway/v1_test\.go$''']
 regexTarget = "match"
 regexes = ['''sk_live_SECRETVALUE123''']
+
+[[allowlists]]
+description = "Fake bearer token used by the dashboard client tests (test fixture, not a credential)"
+condition = "AND"
+paths = ['''dashboard/src/api/client\.test\.ts$''']
+regexTarget = "match"
+regexes = ['''tok-0123456789abcdef0123''']
+
+[[allowlists]]
+description = "Fake bearer token used by the dashboard ExplainView tests (test fixture, not a credential)"
+condition = "AND"
+paths = ['''dashboard/src/components/ExplainView\.test\.tsx$''']
+regexTarget = "match"
+regexes = ['''tok-0123456789abcdef0123''']

@@ -8,8 +8,9 @@
 //   - every unsafe call carries an Idempotency-Key that the caller creates once per confirmed intent;
 //   - approve refuses to leave without the ETag the human reviewed (the gateway answers 428 otherwise);
 //   - errors are problem+json mapped to ApiError, with plain-text messages;
-//   - nothing is retried. A 429, or a 503, starts a cooldown during which every call fails at once
-//     without touching the network.
+//   - nothing is retried. A 429 starts a cooldown during which every call fails at once without
+//     touching the network. A 503 does not: it is a state of one route (for example pagination_unavailable
+//     is a missing cursor key on list calls), so it must not block a decision on another route.
 
 import { clearToken, getToken } from './auth';
 import {
@@ -26,7 +27,6 @@ export type { Problem } from './generated/titanops-v1';
 
 const COOLDOWN_CAP_MS = 300_000;
 const DEFAULT_429_S = 1;
-const DEFAULT_503_S = 30;
 
 /** An error from the gateway, or a synthetic one raised before or instead of a response. */
 export class ApiError extends Error {
@@ -59,23 +59,20 @@ export class ApiError extends Error {
 // ---- Cooldown (no retry storms) -------------------------------------------------------------
 
 let cooldownUntil = 0;
-let cooldownStatus = 429;
 
-/** Milliseconds left of the cooldown that a 429 or a 503 started, 0 when none is active. */
+/** Milliseconds left of the cooldown that a 429 started, 0 when none is active. */
 export function cooldownRemainingMs(): number {
   return Math.max(0, cooldownUntil - Date.now());
 }
 
-function startCooldown(status: number, seconds: number): void {
+function startCooldown(seconds: number): void {
   const ms = Math.min(Math.max(seconds, 0) * 1000, COOLDOWN_CAP_MS);
   cooldownUntil = Math.max(cooldownUntil, Date.now() + ms);
-  cooldownStatus = status;
 }
 
 /** Test only: clear the module-level state. */
 export function resetClientStateForTests(): void {
   cooldownUntil = 0;
-  cooldownStatus = 429;
 }
 
 // ---- Messages ---------------------------------------------------------------------------------
@@ -247,11 +244,10 @@ export async function call<Op extends OperationId>(opId: Op, opts: CallOptions<O
   const remaining = cooldownRemainingMs();
   if (remaining > 0) {
     const seconds = Math.ceil(remaining / 1000);
-    const limited = cooldownStatus === 429;
     throw new ApiError({
-      status: cooldownStatus,
-      code: limited ? 'rate_limited' : 'unavailable',
-      message: limited ? userMessage(429, 'rate_limited', seconds) : userMessage(503, 'unavailable', seconds),
+      status: 429,
+      code: 'rate_limited',
+      message: userMessage(429, 'rate_limited', seconds),
       retryAfterSeconds: seconds,
     });
   }
@@ -354,8 +350,7 @@ export async function call<Op extends OperationId>(opId: Op, opts: CallOptions<O
   const retryAfterSeconds = parseRetryAfter(res);
   const code = problem?.code ?? 'unexpected_response';
 
-  if (res.status === 429) startCooldown(429, retryAfterSeconds ?? DEFAULT_429_S);
-  else if (res.status === 503) startCooldown(503, retryAfterSeconds ?? DEFAULT_503_S);
+  if (res.status === 429) startCooldown(retryAfterSeconds ?? DEFAULT_429_S);
   if (res.status === 401 && !explicitToken) clearToken();
 
   throw new ApiError({

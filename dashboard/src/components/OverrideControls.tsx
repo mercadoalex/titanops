@@ -17,6 +17,8 @@ interface OverrideControlsProps {
   etag?: string;
   /** Called after a decision, and after a refusal that means the action changed, so the caller reloads it. */
   onDecided?: () => void;
+  /** True while the explanation is being reloaded: the ETag is stale, so nothing can be confirmed. */
+  disabled?: boolean;
 }
 
 type Operation = 'approve' | 'reject' | 'pause' | 'resume';
@@ -28,7 +30,7 @@ const DONE: Record<Operation, string> = {
   resume: 'Module resumed successfully',
 };
 
-export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided }: OverrideControlsProps) {
+export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided, disabled = false }: OverrideControlsProps) {
   const [pending, setPending] = useState<Operation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,11 +38,11 @@ export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided 
   // Set synchronously so that a second click in the same tick cannot send a second request.
   const inFlight = useRef(false);
 
-  const decidable = outcome === 'pending';
+  const decidable = !disabled && outcome === 'pending';
   const canApprove = decidable && etag !== undefined && etag !== '';
 
   async function handleConfirm() {
-    if (!pending || inFlight.current) return;
+    if (!pending || disabled || inFlight.current) return;
     inFlight.current = true;
     const operation = pending;
     // One key per confirmation. There is no automatic retry, so it is never reused.
@@ -101,7 +103,7 @@ export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided 
 
       {!pending && (
         <>
-          {!decidable && <p className="override-note">Only pending actions can be approved or rejected.</p>}
+          {!decidable && !disabled && <p className="override-note">Only pending actions can be approved or rejected.</p>}
           <div className="override-buttons">
             <button
               type="button"
@@ -119,10 +121,10 @@ export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided 
             >
               Reject
             </button>
-            <button type="button" onClick={() => setPending('pause')} className="btn-pause">
+            <button type="button" onClick={() => setPending('pause')} disabled={disabled} className="btn-pause">
               Pause
             </button>
-            <button type="button" onClick={() => setPending('resume')} className="btn-resume">
+            <button type="button" onClick={() => setPending('resume')} disabled={disabled} className="btn-resume">
               Resume
             </button>
           </div>
@@ -140,7 +142,7 @@ export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided 
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={submitting}
+            disabled={submitting || disabled}
             className="btn-confirm"
           >
             {submitting ? 'Submitting...' : 'Confirm'}

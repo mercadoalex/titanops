@@ -349,18 +349,19 @@ describe('cooldown without retry storms', () => {
     assert.equal(cooldownRemainingMs(), 300_000);
   });
 
-  it('uses 1 s for a 429 and 30 s for a 503 without Retry-After', async () => {
+  it('uses 1 s for a 429 without Retry-After', async () => {
     queue.push(problem(429, 'rate_limited'));
     await rejects(call('listModuleHealth'));
     assert.equal(cooldownRemainingMs(), 1000);
-    resetClientStateForTests();
+  });
+
+  it('a 503 not_ready does not start a cooldown, so a decision is still sent', async () => {
     queue.push(problem(503, 'not_ready'));
     const err = await rejects(call('listModuleHealth'));
     assert.equal(err.message, 'The gateway is not ready. Try again later.');
-    assert.equal(cooldownRemainingMs(), 30_000);
-    const during = await rejects(call('listModuleHealth'));
-    assert.equal(during.code, 'unavailable');
-    assert.equal(during.status, 503);
+    assert.equal(cooldownRemainingMs(), 0);
+    queue.push(reply(200, {}));
+    await approveAction('a-1', '"v1"', KEY);
     assert.equal(recorded.length, 2);
   });
 
@@ -371,13 +372,13 @@ describe('cooldown without retry storms', () => {
     assert.equal(cooldownRemainingMs(), 1000);
   });
 
-  it('503 pagination_unavailable has its own message and also cools down', async () => {
+  it('503 pagination_unavailable has its own message and does not cool down', async () => {
     queue.push(problem(503, 'pagination_unavailable', {}, { 'Retry-After': '30' }));
     const err = await rejects(listActions());
     assert.equal(err.code, 'pagination_unavailable');
     assert.equal(err.message, 'Listing is unavailable: the gateway has no cursor key configured.');
     assert.equal(err.retryAfterSeconds, 30);
-    assert.equal(cooldownRemainingMs(), 30_000);
+    assert.equal(cooldownRemainingMs(), 0);
   });
 
   it('other statuses do not start a cooldown', async () => {

@@ -135,12 +135,37 @@ describe('ExplainView and OverrideControls', () => {
     assert.equal(posts().length, 1);
     // The operator confirms again on the new state: the new request uses the new ETag and a new key.
     onPost = () => json(200, {});
+    await waitFor(() => assert.equal((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled, false));
     click('Approve');
     click('Confirm');
     await screen.findByText('Action approved successfully');
     assert.equal(posts().length, 2);
     assert.equal(posts()[1].headers.get('If-Match'), '"etag-2"');
     assert.notEqual(posts()[1].headers.get('Idempotency-Key'), posts()[0].headers.get('Idempotency-Key'));
+  });
+
+  it('controls are disabled while the explanation reloads, so the stale ETag cannot be sent', async () => {
+    let release: (r: Response) => void = () => {};
+    await open();
+    const gate = new Promise<Response>((r) => (release = r));
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        calls.push({ method: 'GET', url: String(input), headers: new Headers(init?.headers) });
+        return gate;
+      }
+      return fetchBefore(input as RequestInfo, init);
+    }) as typeof fetch;
+    click('Approve');
+    click('Confirm');
+    await waitFor(() => assert.equal(gets().length, 2));
+    assert.equal(posts().length, 1);
+    await screen.findByText('Action approved successfully');
+    for (const name of ['Approve', 'Reject', 'Pause', 'Resume']) {
+      assert.equal((screen.getByRole('button', { name }) as HTMLButtonElement).disabled, true, name);
+    }
+    release(explanation());
+    await waitFor(() => assert.equal((screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled, false));
   });
 
   it('409 state_conflict shows the conflict message and reloads', async () => {

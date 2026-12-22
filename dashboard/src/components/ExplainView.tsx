@@ -113,6 +113,7 @@ export function ExplainView({ actionId, onClose }: ExplainViewProps) {
             outcome={detail.outcome}
             etag={etag}
             onDecided={reload}
+            disabled={loading}
           />
         </div>
       )}
