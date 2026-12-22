@@ -54,7 +54,7 @@ func TestApproveNeedsIfMatch(t *testing.T) {
 			t.Errorf("If-Match %q: %d %s", bad, rec.Code, rec.Body.String())
 		}
 	}
-	if state() != "proposed" {
+	if state() != "pending" {
 		t.Fatalf("a refused approve changed the action: %s", state())
 	}
 	if rec := send(mux, "POST", "/v1/actions/act-1/approve", "operator-bob", "", http.Header{"If-Match": {`"a","b"`, "c"}}); rec.Code != 400 {
@@ -82,13 +82,14 @@ func TestApproveNeedsIfMatch(t *testing.T) {
 
 func TestRejectAcceptsAnOptionalIfMatch(t *testing.T) {
 	gw, mux := seededGateway(t)
-	if rec := send(mux, "POST", "/v1/actions/act-2/reject", "operator-bob", "", http.Header{"If-Match": {`"stale"`}}); rec.Code != 412 {
+	gw.actions.Add(context.Background(), AutonomousAction{ID: "act-3", Module: "tlapix", Outcome: "pending"})
+	if rec := send(mux, "POST", "/v1/actions/act-3/reject", "operator-bob", "", http.Header{"If-Match": {`"stale"`}}); rec.Code != 412 {
 		t.Errorf("stale: %d", rec.Code)
 	}
-	if a, _ := gw.actions.Get(context.Background(), "act-2"); a.Outcome != "failed" {
+	if a, _ := gw.actions.Get(context.Background(), "act-3"); a.Outcome != "pending" {
 		t.Error("a 412 changed state")
 	}
-	if rec := send(mux, "POST", "/v1/actions/act-2/reject", "operator-bob", "", nil); rec.Code != 200 {
+	if rec := send(mux, "POST", "/v1/actions/act-3/reject", "operator-bob", "", nil); rec.Code != 200 {
 		t.Errorf("without If-Match: %d", rec.Code)
 	}
 }

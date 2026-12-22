@@ -229,8 +229,10 @@ func main() {
 	}
 	gwAuth.SetLimits(limits)
 	gw.SetAuthenticator(gwAuth)
-	if !gw.CursorKeyConfigured() {
-		log.Printf("WARNING: %s is unset or shorter than %d bytes. GET /v1/incidents, /v1/actions and /v1/audit-entries answer 503 pagination_unavailable until it is set.", gateway.EnvCursorKey, gateway.MinCursorKeyBytes)
+	if err := gw.CursorKeyProblem(); err != nil {
+		// Fail closed, not fatal: the other routes keep serving. The message names the
+		// rule and never echoes the key.
+		log.Printf("ERROR: %s is not usable: %v. GET /v1/incidents, /v1/actions and /v1/audit-entries answer 503 pagination_unavailable until a strong key of at least %d bytes is set.", gateway.EnvCursorKey, err, gateway.MinCursorKeyBytes)
 	}
 	// GET /v1/info answers 503 not_ready until the gateway has this provider. It reports
 	// the same values as the legacy /api/info below.

@@ -193,14 +193,14 @@ func TestCursorKeyFromEnv(t *testing.T) {
 	if cursorCodecFromEnv(get(strings.Repeat("k", MinCursorKeyBytes-1))) != nil {
 		t.Error("a short key must give no codec")
 	}
-	if cursorCodecFromEnv(get(strings.Repeat("k", MinCursorKeyBytes))) == nil {
+	if cursorCodecFromEnv(get(string(testCursorKey))) == nil {
 		t.Error("a key of the minimum length must work")
 	}
 	gw := NewGateway()
 	if gw.SetCursorKey([]byte("short")) || gw.CursorKeyConfigured() {
 		t.Error("SetCursorKey accepted a short key")
 	}
-	t.Setenv(EnvCursorKey, strings.Repeat("z", 40))
+	t.Setenv(EnvCursorKey, string(testCursorKey))
 	if !NewGateway().CursorKeyConfigured() {
 		t.Error("NewGateway ignored the environment key")
 	}
@@ -269,7 +269,7 @@ func codecIssuer(c *cursorCodec) func(string, int64, string) string { return c.e
 
 func guardCodecs() (good, otherKey, expired *cursorCodec) {
 	good = newCursorCodec(testCursorKey)
-	otherKey = newCursorCodec([]byte("ffffffffffffffffffffffffffffffff"))
+	otherKey = newCursorCodec([]byte("fedcba9876543210fedcba9876543210"))
 	expired = newCursorCodec(testCursorKey)
 	expired.now = func() time.Time { return time.Now().Add(-cursorLifetime - time.Hour) }
 	return

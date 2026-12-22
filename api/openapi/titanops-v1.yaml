@@ -381,6 +381,8 @@ paths:
         moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
         `If-Match` is required (`428` when missing, `412` when it does not match the current `ETag`) so that nobody approves
         something other than what they read.
+        Only an action whose outcome is `pending` can be decided. Any other outcome (`success`, `failed`, `rejected`, ...)
+        is final: the answer is `409 state_conflict` and the action does not change. The check and the change are atomic.
       x-status: built-legacy
       x-required-scopes: ["actions:approve"]
       parameters:
@@ -401,6 +403,7 @@ paths:
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Action" }
@@ -420,7 +423,7 @@ paths:
       tags: [Overrides]
       operationId: rejectAction
       summary: Reject an action
-      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve."
+      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve, except that `If-Match` is optional. A reject without `If-Match` cannot overwrite a decided action: it answers `409 state_conflict`."
       x-status: built-legacy
       x-required-scopes: ["actions:reject"]
       parameters:
@@ -441,6 +444,7 @@ paths:
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             ETag: { $ref: "#/components/headers/ETag" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Action" }
@@ -517,6 +521,7 @@ paths:
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleControlState" }
@@ -552,6 +557,7 @@ paths:
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
             Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+            X-Original-Request-Id: { $ref: "#/components/headers/OriginalRequestId" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ModuleControlState" }
@@ -595,6 +601,7 @@ paths:
             RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
             RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
             RateLimit-Reset: { $ref: "#/components/headers/RateLimitReset" }
+            X-Audit-Evicted-Total: { $ref: "#/components/headers/AuditEvictedTotal" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditEntryPage" }
@@ -729,6 +736,17 @@ components:
     IdempotentReplayed:
       description: "`true` when the response is a stored replay of an earlier request with the same `Idempotency-Key`."
       schema: { type: string, const: "true" }
+    OriginalRequestId:
+      description: |
+        Sent only on a replay (`Idempotent-Replayed: true`). The `X-Request-Id` of the first response. On a replay
+        `X-Request-Id` and, for a problem body, `request_id` hold the id of the replay itself.
+      schema: { type: string }
+    AuditEvictedTotal:
+      description: |
+        Number of audit entries the in-memory store has evicted since start (it is capped, `DefaultAuditCapacity`
+        100000 entries). When it is above 0 the first entry of the oldest page is a marker with `action_type`
+        `audit_evicted` and `outcome` `evicted`. The persistent hash-chained store is F3.6 and F3.7 (⚪).
+      schema: { type: integer, minimum: 0 }
     RetryAfter:
       description: Seconds to wait before retrying.
       schema: { type: integer, minimum: 0 }
@@ -767,8 +785,12 @@ components:
         The response is stored per identity for 24 hours. The same key with the same route, path, query, `If-Match`,
         content type and body replays the stored response with `Idempotent-Replayed: true`. The same key with anything
         else is `409 idempotency_key_reuse`. The same key while the first request runs is `409 state_conflict` with
-        `Retry-After: 1`. A `5xx` is not stored, a `4xx` is. The store is in gateway memory, holds at most 10000 keys
-        (the oldest finished entry is evicted first) and is lost on restart.
+        `Retry-After: 1`. A `5xx` is not stored, a `4xx` is. A replay is a new request: its `X-Request-Id` and, for a
+        problem body, `request_id` are its own, and `X-Original-Request-Id` carries the id of the first response.
+        The store is in gateway memory and is lost on restart. It holds at most 10000 keys and at most 1000 per
+        identity. An identity at its quota loses its own oldest finished key (its replay protection ends early, no
+        other identity is affected). If all of its keys are still running the call is `429 rate_limited` with
+        `Retry-After: 1`. A full store evicts from the identity holding the most keys, else `503 not_ready`.
         ⚪ Planned routes (propose, undo) list this header but answer `501` and do not check it yet.
       schema: { type: string, minLength: 16, maxLength: 64, pattern: "^[A-Za-z0-9_-]{16,64}$" }
     IfMatch:
@@ -855,7 +877,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     Conflict:
-      description: State conflict or idempotency key reuse (`state_conflict`, `idempotency_key_reuse`).
+      description: "State conflict (`state_conflict`, for an action that was already decided or a request with the same Idempotency-Key still in flight) or idempotency key reuse (`idempotency_key_reuse`)."
       headers:
         RateLimit-Limit: { $ref: "#/components/headers/RateLimitLimit" }
         RateLimit-Remaining: { $ref: "#/components/headers/RateLimitRemaining" }
@@ -1118,10 +1140,13 @@ components:
       type: string
       x-open-enum: true
       description: |
-        Today: `success`, `failed`, `rejected`, `paused`, plus `approved`, `resumed` and `denied` in audit entries. `denied` is
+        Today: `success`, `failed`, `rejected`, `paused`, `pending`, plus `approved`, `resumed`, `denied` and `evicted` in audit entries.
+        `pending` means the action awaits a human decision. It is the only outcome that approve and reject accept (any other is
+        `409 state_conflict`), so a producer must emit `pending` for every action that needs an operator. No code in this repository
+        produces it yet, F4 wires the producer (its proposed state is `proposed`, see below). `evicted` is the audit eviction marker. `denied` is
         a write that an authenticated caller made without the required scope (`403`). After F4 the state machine adds `proposed`, `approved`,
         `expired`, `executing`, `skipped`, `reverted`.
-      enum: [success, failed, rejected, paused, resumed, denied, proposed, approved, expired, executing, skipped, reverted]
+      enum: [success, failed, rejected, paused, pending, resumed, denied, evicted, proposed, approved, expired, executing, skipped, reverted]
     ReasoningChain:
       type: object
       required: [observation, analysis, action]

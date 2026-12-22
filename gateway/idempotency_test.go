@@ -290,7 +290,7 @@ func TestIdempotencyStoreIsBounded(t *testing.T) {
 		if res, _ := s.begin(id, fp(id)); res != idemStarted {
 			t.Fatalf("%s: %v", id, res)
 		}
-		s.finish(id, 200, "application/json", "", []byte("{}"))
+		s.finish(id, 200, "application/json", "", "", []byte("{}"))
 		if s.len() > 3 {
 			t.Fatalf("store holds %d entries, max 3", s.len())
 		}
@@ -311,7 +311,7 @@ func TestIdempotencyStoreNeverEvictsInFlightAndFailsWhenFull(t *testing.T) {
 	if res, _ := s.begin("c", fp("c")); res != idemFull {
 		t.Errorf("full of in-flight entries: %v", res)
 	}
-	s.finish("a", 200, "", "", nil)
+	s.finish("a", 200, "", "", "", nil)
 	if res, _ := s.begin("c", fp("c")); res != idemStarted {
 		t.Errorf("after one finished: %v", res)
 	}
@@ -325,7 +325,7 @@ func TestIdempotencyStoreExpiresAfter24Hours(t *testing.T) {
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
 	s.begin("a", fp("a"))
-	s.finish("a", 200, "", "", nil)
+	s.finish("a", 200, "", "", "", nil)
 	now = now.Add(idempotencyTTL - time.Second)
 	if res, _ := s.begin("a", fp("a")); res != idemReplay {
 		t.Errorf("before expiry: %v", res)
@@ -335,7 +335,7 @@ func TestIdempotencyStoreExpiresAfter24Hours(t *testing.T) {
 		t.Errorf("after expiry: %v", res)
 	}
 	// Expired entries are purged when another key arrives.
-	s.finish("a", 200, "", "", nil)
+	s.finish("a", 200, "", "", "", nil)
 	now = now.Add(idempotencyTTL + time.Second)
 	s.begin("z", fp("z"))
 	if s.len() != 1 {
@@ -347,7 +347,7 @@ func TestIdempotencyStoreExpiresAfter24Hours(t *testing.T) {
 func TestMutation_FingerprintCheckMatters(t *testing.T) {
 	s := newIdempotencyStore(10, time.Hour)
 	s.begin("k", fp("one"))
-	s.finish("k", 200, "", "", []byte("one"))
+	s.finish("k", 200, "", "", "", []byte("one"))
 	if res, _ := s.begin("k", fp("two")); res != idemMismatch {
 		t.Fatalf("a different fingerprint gave %v", res)
 	}
