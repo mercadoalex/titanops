@@ -16,7 +16,7 @@ Before third-party code enters a repository, answer three questions in the pull 
 
 | Class | Licenses | Rule |
 |---|---|---|
-| **Allowed** | Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, Unlicense, CC0-1.0 | Use freely. Keep the original copyright and license notice |
+| **Allowed** | Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, Unlicense, CC0-1.0, BlueOak-1.0.0 | Use freely. Keep the original copyright and license notice |
 | **Allowed with care** | MPL-2.0 (copyleft per file), LGPL (only through dynamic linking, which Go and Rust rarely do) | Ask first. Changes to MPL files must be published under MPL |
 | **Kernel-side eBPF only** | GPL-2.0, "GPL-2.0 OR BSD-3-Clause", "Dual BSD/GPL", "Dual MIT/GPL" | The Linux kernel only lets a program use GPL-only helpers if it declares a GPL-compatible license. See the eBPF section |
 | **Do not link or copy** | AGPL-3.0, GPL-3.0, SSPL, BSL/BUSL, Commons Clause, any "non-commercial" license | May be run as a **separate program** (below). Never copied, vendored or imported into our code |

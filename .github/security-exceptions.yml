@@ -56,3 +56,13 @@ exceptions:
     reason: "devDependency vite 5.x via launch-editor, dev server only. Fix needs vite major upgrade. Tracked in F1.12 follow-up"
     owner: "@mercadoalex"
     expires: 2027-01-31
+
+  # dashboard/ devDependency vite 5.4.21: "network-exposed development server permits remote code execution"
+  # (GHSA-p4f5-76q4-ffq7). It applies only while the vite dev server runs and is reachable from the network; the production bundle in dist/ does not contain vite. Mitigation in
+  # dashboard/vite.config.ts: the dev and preview servers listen on 127.0.0.1 only (strictPort), so they are not
+  # exposed to the network by default. The fix is the vite major upgrade in the open Dependabot PR.
+  - id: GHSA-p4f5-76q4-ffq7
+    tool: npm-audit
+    reason: "devDependency vite 5.4.21, dev server only, when exposed to the network (the production bundle does not ship vite). Mitigated: dev and preview servers bind 127.0.0.1 only. Fix is the vite major bump in the open Dependabot PR"
+    owner: "@mercadoalex"
+    expires: 2027-03-22

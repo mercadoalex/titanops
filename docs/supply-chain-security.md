@@ -61,13 +61,14 @@ Comprobación rápida: `grep -rn 'uses:' .github/workflows | grep -vE '@[0-9a-f]
 - Una excepción que ya no coincide con ningún hallazgo genera una advertencia: bórrala.
 - El escaneo sigue imprimiendo cada hallazgo tolerado, con dueño y fecha. Nada se oculta.
 
-### Excepciones vigentes (2026-12-09, caducan 2027-01-31)
+### Excepciones vigentes (2026-12-09, caducan 2027-01-31; GHSA-p4f5-76q4-ffq7 caduca 2027-03-22)
 
 | Id | Herramienta | Qué es | Por qué no se arregla ya |
 |---|---|---|---|
 | GO-2026-7052, GO-2026-6617, GO-2026-6612, GO-2026-6611, GO-2026-6603 | govulncheck | `golang.org/x/net` v0.17.0 (HTTP/2) vía `k8s.io/client-go` v0.29.0 en `shared/titanops-k8s` y `modules/earthworm` | El arreglo es x/net v0.60.0 (v0.64.0 para GO-2026-7052), que exige `go 1.26`. Hay que subir la directiva `go` de los 15 módulos de 1.22 a 1.26 y mover client-go |
 | GO-2024-2687 | govulncheck | Mismo módulo, versión arreglada v0.23.0 | Subir a v0.23.0 se probó: arregla este id pero deja alcanzables otros cuatro (GO-2026-4918, GO-2026-5026, GO-2026-6610 y GO-2026-5970 de `x/text`). Un parche menor empeora el resultado |
 | GHSA-587h-7wmj-h5pm | npm-audit | `launch-editor` vía `vite` 5.4.21, solo en el servidor de desarrollo, en Windows | Requiere vite >= 6.4.4 (cambio mayor de la herramienta de build) |
+| GHSA-p4f5-76q4-ffq7 | npm-audit | `vite` 5.4.21 (crítico): el servidor de desarrollo expuesto a la red permite ejecución remota de código. Solo aplica mientras corre `vite`; el bundle de producción (`dist/`) no contiene vite | Requiere vite >= 6.4.6 (cambio mayor, hay un PR abierto de Dependabot). Mitigación: `dashboard/vite.config.ts` fija `server.host` y `preview.host` en `127.0.0.1` con `strictPort`, así que el servidor no queda expuesto a la red por defecto. Caduca 2027-03-22 |
 
 Se corrigió sin excepción: `npm audit fix` en `dashboard/package-lock.json` resolvió seis de los siete avisos `high`
 (`nanoid`, `source-map-js`, `browserslist`, `postcss`, entre otros) sin cambiar `package.json`. Quedan avisos
@@ -79,7 +80,8 @@ Se corrigió sin excepción: `npm audit fix` en `dashboard/package-lock.json` re
 [third-party-code-policy](third-party-code-policy.md). Lo que no está en la lista falla: GPL, AGPL, SSPL, BUSL,
 Commons Clause, licencias no comerciales y "sin licencia". Para aceptar otra licencia se edita ese archivo en un PR
 que también actualice la política. `CC-BY-4.0` está permitida por `caniuse-lite`, un paquete de datos usado solo en la
-construcción del dashboard.
+construcción del dashboard. `BlueOak-1.0.0` (permisiva, comparable a MIT) está permitida por `lru-cache`, que `jsdom` trae
+al arnés de pruebas del dashboard.
 
 Los módulos propios (`github.com/mercadoalex/...`) se omiten porque la licencia está en la raíz del repositorio.
 
