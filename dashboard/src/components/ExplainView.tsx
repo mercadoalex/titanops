@@ -38,7 +38,10 @@ export function ExplainView({ actionId, onClose }: ExplainViewProps) {
         }
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Failed to fetch explanation');
+        if (!active) return;
+        // The ETag on screen is no longer known to be current, so approve and reject must not use it.
+        setEtag(undefined);
+        setError(err instanceof Error ? err.message : 'Failed to fetch explanation');
       })
       .finally(() => {
         if (active) setLoading(false);

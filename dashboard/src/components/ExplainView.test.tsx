@@ -168,6 +168,25 @@ describe('ExplainView and OverrideControls', () => {
     await waitFor(() => assert.equal((screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled, false));
   });
 
+  it('a failed reload drops the old ETag, so approve stays disabled', async () => {
+    await open();
+    const fetchBefore = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'GET') {
+        calls.push({ method: 'GET', url: String(input), headers: new Headers(init?.headers) });
+        return problem(503, 'unavailable');
+      }
+      return fetchBefore(input as RequestInfo, init);
+    }) as typeof fetch;
+    click('Approve');
+    click('Confirm');
+    await screen.findByText('Action approved successfully');
+    await waitFor(() => assert.equal(gets().length, 2));
+    await waitFor(() => assert.ok(screen.getAllByRole('alert').some((a) => a.className === 'error-message')));
+    await waitFor(() => assert.equal(screen.queryByText('Loading...'), null));
+    assert.equal((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled, true);
+  });
+
   it('409 state_conflict shows the conflict message and reloads', async () => {
     onPost = () => problem(409, 'state_conflict');
     await open();
