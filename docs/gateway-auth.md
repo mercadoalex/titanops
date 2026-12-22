@@ -16,7 +16,7 @@ Roles:
 | Role | Allowed |
 |---|---|
 | `viewer` | All `GET` routes: health, actions, correlations, audit, explain, OllinAI, `/api/info`, `/api/modules/health` |
-| `operator` | Everything a viewer can, plus `POST /api/overrides` (approve, reject, pause, resume). Approve and reject work only on a `pending` action (`409` otherwise). Producers must emit `pending` for actions awaiting a human (F4). The legacy route has no `If-Match` until the dashboard moves to `/v1` (F2.4c, 🟡) and its audit entries are marked legacy |
+| `operator` | Everything a viewer can, plus the `/v1` decision routes (approve, reject, pause, resume). Approve and reject work only on a `pending` action (`409` otherwise). Producers must emit `pending` for actions awaiting a human (F4). Since F2.4c the legacy `POST /api/overrides` answers `410 Gone` (🟡 unit tested). `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` re-enables it for rollback only: it has no `If-Match` and its audit entries are marked legacy |
 
 ### Scopes (`/v1` routes)
 
@@ -40,7 +40,7 @@ carries one role. The gateway maps the role to scopes with a fixed table (`gatew
 
 A planned route needs a valid token and no scope (it serves nothing). No scope executes an action, there is no wildcard and no admin scope.
 A valid token without the scope gets `403` with the problem code `insufficient_scope` and `required_scope` naming the scope. The legacy routes keep their
-role check (`/api/overrides` needs `operator`, the rest `viewer`), which is the same decision as the table.
+role check (the `/v1` decision routes and the legacy `/api/overrides` need `operator`, the rest `viewer`), which is the same decision as the table.
 
 Scopes are fixed per role. A token cannot carry its own scopes yet. `NewAuthenticator` rejects a role table in which one role holds both `actions:propose` and
 `actions:approve` (separation of duties, api-standard §9). Today that cannot happen with the shipped table, so the check only protects a future edit or per-token scopes.
@@ -173,9 +173,9 @@ The dashboard shows a sign-in screen and asks for a token. It checks the token a
 ## Calling the API
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" https://titanops.example.com/api/health
-curl -X POST -H "Authorization: Bearer $TOKEN" -d '{"operation":"pause","module_id":"earthworm"}' \
-     https://titanops.example.com/api/overrides
+curl -H "Authorization: Bearer $TOKEN" https://titanops.example.com/v1/modules/health
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: $(uuidgen)' \
+     https://titanops.example.com/v1/modules/earthworm/pause
 ```
 
 ## Limits to know about

@@ -2,13 +2,13 @@
 
 [titanops-v1.yaml](titanops-v1.yaml) describes the `/v1` shape of the gateway API (OpenAPI 3.1). The rules behind it are in
 [docs/api-standard.md](../../docs/api-standard.md). Status: **provisional** (owner accepted the proposals as provisional on 2026-12-10). Since F2.4b PR 4b-1 the
-gateway serves every `built-legacy` operation under `/v1` (🟡) and answers `501` on the `planned` ones. The legacy `/api/*` routes are deprecated aliases.
+gateway serves every `built-legacy` operation under `/v1` (🟡) and answers `501` on the `planned` ones. The legacy `/api/*` routes are deprecated aliases, except `POST /api/overrides`, which answers `410 Gone` since F2.4c.
 
 Each operation carries two extensions:
 
 | Extension | Values |
 |---|---|
-| `x-status` | `built-legacy`: an equivalent route exists today under `/api/*` (🟡). `planned`: nothing equivalent exists (⚪) |
+| `x-status` | `built-legacy`: an equivalent route exists or existed under `/api/*` (🟡; the `/api/overrides` one answers `410` since F2.4c). `planned`: nothing equivalent exists (⚪) |
 | `x-required-scopes` | The scopes the caller needs. Static tokens get them by role (see the `bearerAuth` description) |
 
 Planned routes also sit in tags that start with `Planned-` (events, propose and undo), so a client generator can leave them out.
@@ -90,6 +90,7 @@ PR 4b-1, 4b-2 and 4b-3 changed the file where the code legitimately differs. Eac
 | `ActionOutcome` gains `resumed` | The audit trail records `resumed` |
 | `ActionOutcome` gains `denied` (PR 4b-3). `AuditEntry.request_id` is no longer only planned: it is set on `denied` entries | A write denied with `403` is audited (api-standard §15). The enum is open |
 | `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`: `x-status: built` (PR 4b-3), declared on every 2xx response of an authenticated operation and on the shared error responses | The gateway sends them from the per-identity bucket. Not sent on `401`, on probes or on the legacy routes |
+| Problem code `gone` (410) added in F2.4c. Only legacy `POST /api/overrides` answers it, so no `/v1` operation lists it. The descriptions of approve, reject, pause and resume say that the legacy route is gone | `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` restores the legacy handler for rollback only. The conformance test checks the `410` body against `Problem` |
 | `DeploymentRiskEntry.time` and `DORAMetrics.updated_at` are plain strings | The stored values are free strings. F2.5 repairs the OllinAI contract |
 | Problem codes `not_implemented` (501) and `uri_too_long` (414) added. New responses `NotImplemented`, `UnsupportedMediaType`, `MethodNotAllowed`, `UriTooLong`, `ServiceUnavailable`, `InternalError` | The code answers with them. `405`, `414`, `500` and `503` are listed once as `x-global-responses` |
 | `501` added to every planned operation, `415` to the POST operations, `400` to the three operations without parameters, `503` to `GET /v1/info` | Unknown query parameters are `400` on every route. `/v1/info` has no data source in the gateway package |

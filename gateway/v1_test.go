@@ -413,7 +413,11 @@ func TestLegacyRoutesKeepWorkingAndAreDeprecated(t *testing.T) {
 			method, body, hdr = "POST", `{"operation":"pause","module_id":"earthworm"}`, http.Header{"Content-Type": {"application/json"}}
 		}
 		rec := send(mux, method, target, "operator-alice", body, hdr)
-		if rec.Code != 200 {
+		wantStatus := 200
+		if lr.Path == "/api/overrides" {
+			wantStatus = http.StatusGone // since F2.4c, see legacy_overrides_gone_test.go
+		}
+		if rec.Code != wantStatus {
 			t.Errorf("%s: %d %s", target, rec.Code, rec.Body.String())
 		}
 		if rec.Header().Get("Deprecation") != "true" || rec.Header().Get("Sunset") != sunset || rec.Header().Get("Link") != lr.Successor {

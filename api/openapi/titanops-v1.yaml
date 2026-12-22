@@ -376,7 +376,8 @@ paths:
       summary: Approve an action
       description: |
         `reason` is validated and not stored yet (audit v2, F3.7).
-        Legacy equivalent `POST /api/overrides` with `operation: approve`. The approver is the authenticated
+        Since F2.4c the legacy `POST /api/overrides` (`operation: approve`) answers `410 gone`. Setting `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` restores it for rollback only.
+        The approver is the authenticated
         identity. A body `operator_id` no longer exists. 🟡 today this only changes in-memory state. After F4 it
         moves the action from `proposed` to `approved`, and an expired action answers `422` (`action_expired`).
         `If-Match` is required (`428` when missing, `412` when it does not match the current `ETag`) so that nobody approves
@@ -423,7 +424,7 @@ paths:
       tags: [Overrides]
       operationId: rejectAction
       summary: Reject an action
-      description: "Legacy equivalent `POST /api/overrides` with `operation: reject`. Same rules as approve, except that `If-Match` is optional. A reject without `If-Match` cannot overwrite a decided action: it answers `409 state_conflict`."
+      description: "Since F2.4c the legacy `POST /api/overrides` (`operation: reject`) answers `410 gone`; the rollback flag `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` restores it. Same rules as approve, except that `If-Match` is optional. A reject without `If-Match` cannot overwrite a decided action: it answers `409 state_conflict`."
       x-status: built-legacy
       x-required-scopes: ["actions:reject"]
       parameters:
@@ -502,7 +503,7 @@ paths:
       tags: [Overrides]
       operationId: pauseModule
       summary: Pause autonomous actions of a module
-      description: "Legacy equivalent `POST /api/overrides` with `operation: pause`. Pausing a paused module is a no-op `200`. A module id that is not in the module registry (`events.DefaultModules`) is `404`; legacy accepted any id. `reason` is validated and not stored yet (audit v2, F3.7)."
+      description: "Since F2.4c the legacy `POST /api/overrides` (`operation: pause`) answers `410 gone`; the rollback flag `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` restores it. Pausing a paused module is a no-op `200`. A module id that is not in the module registry (`events.DefaultModules`) is `404`; legacy accepted any id. `reason` is validated and not stored yet (audit v2, F3.7)."
       x-status: built-legacy
       x-required-scopes: ["modules:pause"]
       parameters:
@@ -538,7 +539,7 @@ paths:
       tags: [Overrides]
       operationId: resumeModule
       summary: Resume autonomous actions of a module
-      description: "Legacy equivalent `POST /api/overrides` with `operation: resume`."
+      description: "Since F2.4c the legacy `POST /api/overrides` (`operation: resume`) answers `410 gone`; the rollback flag `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` restores it."
       x-status: built-legacy
       x-required-scopes: ["modules:resume"]
       parameters:
@@ -982,7 +983,7 @@ components:
         code:
           type: string
           x-open-enum: true
-          description: Stable machine-readable code. New codes are additive. `not_implemented` (501) and `uri_too_long` (414) were added in 4b-1, `pagination_unavailable` (503) in 4b-2.
+          description: Stable machine-readable code. New codes are additive. `not_implemented` (501) and `uri_too_long` (414) were added in 4b-1, `pagination_unavailable` (503) in 4b-2, `gone` (410) in F2.4c (only the legacy `/api/overrides` alias answers it).
           enum:
             - unauthenticated
             - forbidden
@@ -1010,6 +1011,7 @@ components:
             - not_implemented
             - uri_too_long
             - pagination_unavailable
+            - gone
         detail: { type: string, maxLength: 1000 }
         instance:
           type: string

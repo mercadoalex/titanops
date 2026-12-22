@@ -43,6 +43,14 @@ const (
 	seedIncidentID = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"
 )
 
+// legacySeededGateway is seededGateway with the rollback flag on, for the tests of the
+// legacy POST /api/overrides handler (decision_guard_test.go).
+func legacySeededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
+	t.Helper()
+	t.Setenv(EnvLegacyOverrides, "enabled")
+	return seededGateway(t)
+}
+
 // seededGateway returns a gateway with deterministic data in every store.
 func seededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	t.Helper()
