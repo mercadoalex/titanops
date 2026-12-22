@@ -174,7 +174,7 @@ The dashboard shows a sign-in screen and asks for a token. It checks the token a
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" https://titanops.example.com/v1/modules/health
-curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: $(uuidgen)' \
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
      https://titanops.example.com/v1/modules/earthworm/pause
 ```
 
