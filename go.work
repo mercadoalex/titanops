@@ -17,4 +17,5 @@ use (
 	./shared/titanops-k8s
 	./shared/titanops-platform
 	./tools/chartcheck
+	./tools/openapits
 )
