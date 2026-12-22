@@ -1,37 +1,82 @@
-import { useState } from 'react';
-import { postOverride } from '../api/client';
-import type { OverrideRequest } from '../types';
+import { useRef, useState } from 'react';
+import {
+  ApiError,
+  approveAction,
+  newIdempotencyKey,
+  pauseModule,
+  rejectAction,
+  resumeModule,
+} from '../api/client';
 
 interface OverrideControlsProps {
   actionId: string;
   moduleId: string;
+  /** Outcome of the action as last loaded. Only `pending` can be approved or rejected. */
+  outcome: string;
+  /** ETag of the explanation the operator is looking at. Approve is refused without it. */
+  etag?: string;
+  /** Called after a decision, and after a refusal that means the action changed, so the caller reloads it. */
+  onDecided?: () => void;
 }
 
-type Operation = OverrideRequest['operation'];
+type Operation = 'approve' | 'reject' | 'pause' | 'resume';
 
-export function OverrideControls({ actionId, moduleId }: OverrideControlsProps) {
+const DONE: Record<Operation, string> = {
+  approve: 'Action approved successfully',
+  reject: 'Action rejected successfully',
+  pause: 'Module paused successfully',
+  resume: 'Module resumed successfully',
+};
+
+export function OverrideControls({ actionId, moduleId, outcome, etag, onDecided }: OverrideControlsProps) {
   const [pending, setPending] = useState<Operation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Set synchronously so that a second click in the same tick cannot send a second request.
+  const inFlight = useRef(false);
+
+  const decidable = outcome === 'pending';
+  const canApprove = decidable && etag !== undefined && etag !== '';
 
   async function handleConfirm() {
-    if (!pending) return;
+    if (!pending || inFlight.current) return;
+    inFlight.current = true;
+    const operation = pending;
+    // One key per confirmation. There is no automatic retry, so it is never reused.
+    const key = newIdempotencyKey();
     setSubmitting(true);
     setError(null);
     setSuccess(null);
 
     try {
-      await postOverride({
-        action_id: actionId,
-        module_id: moduleId,
-        operation: pending,
-      });
-      setSuccess(`Action ${pending}d successfully`);
+      switch (operation) {
+        case 'approve':
+          await approveAction(actionId, etag ?? '', key);
+          break;
+        case 'reject':
+          await rejectAction(actionId, etag, key);
+          break;
+        case 'pause':
+          await pauseModule(moduleId, key);
+          break;
+        case 'resume':
+          await resumeModule(moduleId, key);
+          break;
+      }
+      setSuccess(DONE[operation]);
       setPending(null);
+      onDecided?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Override failed');
+      setPending(null);
+      // The action changed (412, 428) or was already decided (409): show the current state. The operator
+      // must confirm again; nothing is re-sent here.
+      if (err instanceof ApiError && (err.status === 412 || err.status === 428 || err.status === 409)) {
+        onDecided?.();
+      }
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -55,23 +100,42 @@ export function OverrideControls({ actionId, moduleId }: OverrideControlsProps) 
       )}
 
       {!pending && (
-        <div className="override-buttons">
-          <button type="button" onClick={() => setPending('approve')} className="btn-approve">
-            Approve
-          </button>
-          <button type="button" onClick={() => setPending('reject')} className="btn-reject">
-            Reject
-          </button>
-          <button type="button" onClick={() => setPending('pause')} className="btn-pause">
-            Pause
-          </button>
-        </div>
+        <>
+          {!decidable && <p className="override-note">Only pending actions can be approved or rejected.</p>}
+          <div className="override-buttons">
+            <button
+              type="button"
+              onClick={() => setPending('approve')}
+              disabled={!canApprove}
+              className="btn-approve"
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={() => setPending('reject')}
+              disabled={!decidable}
+              className="btn-reject"
+            >
+              Reject
+            </button>
+            <button type="button" onClick={() => setPending('pause')} className="btn-pause">
+              Pause
+            </button>
+            <button type="button" onClick={() => setPending('resume')} className="btn-resume">
+              Resume
+            </button>
+          </div>
+        </>
       )}
 
       {pending && (
         <div className="override-confirm" role="alertdialog" aria-describedby="confirm-message">
           <p id="confirm-message">
-            Confirm <strong>{pending}</strong> for action {actionId.slice(0, 8)}?
+            Confirm <strong>{pending}</strong>{' '}
+            {pending === 'pause' || pending === 'resume'
+              ? `for module ${moduleId}?`
+              : `for action ${actionId.slice(0, 8)}?`}
           </p>
           <button
             type="button"

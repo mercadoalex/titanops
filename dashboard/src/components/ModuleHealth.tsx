@@ -1,20 +1,21 @@
 import { useEffect, useState } from 'react';
-import { fetchHealth } from '../api/client';
-import type { ModuleHealth as ModuleHealthType } from '../types';
+import { listModuleHealth } from '../api/client';
+import type { ModuleHealth as ModuleHealthType } from '../api/generated/titanops-v1';
 
-const STATUS_LABELS: Record<string, string> = {
-  operational: 'Operational',
+// The v1 state is an open enum: an unknown state renders as its raw text.
+const STATE_LABELS: Record<string, string> = {
+  healthy: 'Healthy',
   degraded: 'Degraded',
-  unavailable: 'Unavailable',
+  unhealthy: 'Unhealthy',
 };
 
-function statusClass(status: string): string {
-  switch (status) {
-    case 'operational':
+function stateClass(state: string): string {
+  switch (state) {
+    case 'healthy':
       return 'status-operational';
     case 'degraded':
       return 'status-degraded';
-    case 'unavailable':
+    case 'unhealthy':
       return 'status-unavailable';
     default:
       return '';
@@ -27,10 +28,11 @@ export function ModuleHealth() {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function poll() {
       try {
-        const data = await fetchHealth();
+        const data = await listModuleHealth(controller.signal);
         if (active) {
           setModules(data);
           setError(null);
@@ -44,6 +46,7 @@ export function ModuleHealth() {
     const interval = setInterval(poll, 5000); // refresh every 5s
     return () => {
       active = false;
+      controller.abort();
       clearInterval(interval);
     };
   }, []);
@@ -58,15 +61,15 @@ export function ModuleHealth() {
       )}
       <ul className="module-health-list" role="list">
         {modules.map((m) => (
-          <li key={m.module} className={`module-health-item ${statusClass(m.status)}`}>
+          <li key={m.module} className={`module-health-item ${stateClass(m.state)}`}>
             <span
               className="status-indicator"
-              aria-label={`${m.module} status: ${STATUS_LABELS[m.status] ?? m.status}`}
+              aria-label={`${m.module} status: ${STATE_LABELS[m.state] ?? m.state}`}
             />
             <span className="module-name">{m.module}</span>
-            <span className="module-status">{STATUS_LABELS[m.status] ?? m.status}</span>
-            <time className="module-since" dateTime={m.since}>
-              since {new Date(m.since).toLocaleString()}
+            <span className="module-status">{STATE_LABELS[m.state] ?? m.state}</span>
+            <time className="module-since" dateTime={m.last_check}>
+              checked {new Date(m.last_check).toLocaleString()}
             </time>
           </li>
         ))}

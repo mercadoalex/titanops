@@ -1,21 +1,28 @@
 import { useEffect, useState } from 'react';
-import { fetchCorrelations } from '../api/client';
-import type { CorrelatedIncident } from '../types';
-import { OverrideControls } from './OverrideControls';
+import { listIncidents } from '../api/client';
+import type { Incident } from '../api/generated/titanops-v1';
 
 export function CorrelationTimeline() {
-  const [incidents, setIncidents] = useState<CorrelatedIncident[]>([]);
+  const [incidents, setIncidents] = useState<Incident[]>([]);
   const [windowMinutes, setWindowMinutes] = useState(60);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function load() {
       try {
-        const data = await fetchCorrelations(windowMinutes);
+        const page = await listIncidents(
+          {
+            page_size: 50,
+            detected_after: new Date(Date.now() - windowMinutes * 60000).toISOString(),
+          },
+          undefined,
+          controller.signal,
+        );
         if (active) {
-          setIncidents(data);
+          setIncidents(page.items);
           setError(null);
         }
       } catch (err) {
@@ -28,6 +35,7 @@ export function CorrelationTimeline() {
     const interval = setInterval(load, 15000);
     return () => {
       active = false;
+      controller.abort();
       clearInterval(interval);
     };
   }, [windowMinutes]);
@@ -59,9 +67,9 @@ export function CorrelationTimeline() {
 
       <ol className="correlation-list" role="list">
         {incidents.map((incident) => (
-          <li key={incident.incident_id} className="correlation-item">
+          <li key={incident.id} className="correlation-item">
             <header className="correlation-header">
-              <span className="correlation-id">{incident.incident_id.slice(0, 8)}</span>
+              <span className="correlation-id">{incident.id.slice(0, 8)}</span>
               <span className="correlation-confidence">
                 Confidence: {incident.confidence}%
               </span>
@@ -70,30 +78,6 @@ export function CorrelationTimeline() {
               </time>
             </header>
             <p className="correlation-narrative">{incident.narrative}</p>
-            {incident.modules.includes('ollinai') && incident.deployment_metadata && (
-              <dl className="deployment-metadata" aria-label="Deployment metadata">
-                {incident.deployment_metadata.service && (
-                  <>
-                    <dt>Service</dt>
-                    <dd>{incident.deployment_metadata.service}</dd>
-                  </>
-                )}
-                {incident.deployment_metadata.commit_sha && (
-                  <>
-                    <dt>Commit</dt>
-                    <dd>
-                      <code>{incident.deployment_metadata.commit_sha.slice(0, 8)}</code>
-                    </dd>
-                  </>
-                )}
-                {incident.deployment_metadata.deployer && (
-                  <>
-                    <dt>Deployer</dt>
-                    <dd>{incident.deployment_metadata.deployer}</dd>
-                  </>
-                )}
-              </dl>
-            )}
             <ul className="correlation-modules" aria-label="Contributing modules">
               {incident.modules.map((mod) => (
                 <li key={mod} className="module-tag">
@@ -104,17 +88,11 @@ export function CorrelationTimeline() {
             <p className="matched-attrs">
               Matched: {incident.matched_attributes.join(', ')}
             </p>
-            {incident.action_taken && (
-              <p className="correlation-action">
-                Action taken — outcome: {incident.action_outcome ?? 'unknown'}
-              </p>
-            )}
-            {!incident.action_taken && (
-              <OverrideControls
-                actionId={incident.incident_id}
-                moduleId={incident.modules[0] ?? ''}
-              />
-            )}
+            <p className="correlation-action">
+              {incident.action_taken
+                ? `Action taken - outcome: ${incident.action_outcome ?? 'unknown'}`
+                : 'No action taken'}
+            </p>
           </li>
         ))}
       </ol>

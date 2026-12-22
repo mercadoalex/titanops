@@ -169,8 +169,9 @@ describe('401 sign-out', () => {
   });
 
   it('verifyToken is true on 200 and rethrows other failures', async () => {
-    queue.push(reply(200, { platform: 'titanops', version: '1', cluster: 'c', components: {} }));
+    queue.push(reply(200, { items: [] }));
     assert.equal(await verifyToken('candidate-token-0123456789'), true);
+    assert.ok(recorded[recorded.length - 1].url.endsWith('/v1/modules/health'));
     queue.push(problem(500, 'internal_error'));
     await rejects(verifyToken('candidate-token-0123456789'));
   });
@@ -503,5 +504,19 @@ describe('pagination', () => {
     queue.push(reply(200, { next_cursor: 'x' }));
     const err = await rejects(listPage('listActions', {}));
     assert.equal(err.code, 'unexpected_response');
+  });
+});
+
+describe('only /v1 paths', () => {
+  it('every generated operation path starts with /v1/', async () => {
+    const { operations } = await import('./generated/titanops-v1');
+    for (const [id, op] of Object.entries(operations)) {
+      assert.ok((op as { path: string }).path.startsWith('/v1/'), `${id} is not under /v1`);
+    }
+  });
+
+  it('the wrapper cannot reach a path outside the table', async () => {
+    await rejects(call('legacyHealth' as never));
+    assert.equal(recorded.length, 0);
   });
 });

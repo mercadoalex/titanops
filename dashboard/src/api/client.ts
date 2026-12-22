@@ -22,17 +22,6 @@ import {
   type Problem,
 } from './generated/titanops-v1';
 
-// Temporary: the old /api functions that components still import. Removed when FEAT-003 migrates them.
-export {
-  fetchHealth,
-  fetchActions,
-  fetchExplain,
-  fetchCorrelations,
-  postOverride,
-  fetchAudit,
-  fetchOllinAI,
-} from './legacy';
-
 export type { Problem } from './generated/titanops-v1';
 
 const COOLDOWN_CAP_MS = 300_000;
@@ -267,7 +256,9 @@ export async function call<Op extends OperationId>(opId: Op, opts: CallOptions<O
     });
   }
 
-  const spec = operations[opId] as unknown as OpSpec;
+  const spec = (operations as Record<string, unknown>)[opId] as OpSpec | undefined;
+  // Only operations of the generated table, and only under /v1, can be called.
+  if (!spec || !spec.path.startsWith('/v1/')) throw invalid('Unknown operation.');
   const explicitToken = opts.token !== undefined;
   const token = explicitToken ? (opts.token ?? null) : getToken();
 
@@ -515,10 +506,16 @@ export function resumeModule(moduleId: string, idempotencyKey: string, opts: Dec
   });
 }
 
-/** Check a token against the gateway without storing it. Resolves true when it is accepted. */
+/**
+ * Check a token against the gateway without storing it. Resolves true when it is accepted.
+ *
+ * It calls GET /v1/modules/health (scope health:read, the same scope as GET /v1/info). /v1/info answers
+ * 503 not_ready in a gateway built without SetInfoProvider, which would make sign-in fail for a valid
+ * token. /v1/modules/health is always served and is the first call the dashboard makes anyway.
+ */
 export async function verifyToken(token: string): Promise<boolean> {
   try {
-    await call('getInfo', { token });
+    await call('listModuleHealth', { token });
     return true;
   } catch (err) {
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return false;
