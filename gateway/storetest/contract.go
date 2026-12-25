@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"testing"
 	"time"
 
@@ -84,6 +85,15 @@ func RunIncidentContract(t *testing.T, newStore Factory) {
 	t.Run("empty store returns an empty page", func(t *testing.T) {
 		if p := list(t, newStore(t, nil), gateway.IncidentQuery{}); len(p.Items) != 0 {
 			t.Fatalf("got %d items", len(p.Items))
+		}
+	})
+
+	t.Run("ids are UUID v7", func(t *testing.T) {
+		v7 := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+		for _, id := range ids(list(t, seeded(t), gateway.IncidentQuery{})) {
+			if !v7.MatchString(id) {
+				t.Fatalf("incident id %q is not a lowercase UUID v7", id)
+			}
 		}
 	})
 

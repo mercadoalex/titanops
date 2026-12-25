@@ -469,3 +469,15 @@ func TestLoadConfigPrecedence(t *testing.T) {
 		t.Errorf("defaults: %+v %v", cfg, err)
 	}
 }
+
+func TestLoadConfigInvalidDedupWindowIsAnError(t *testing.T) {
+	_, err := loadConfig(func(k string) string {
+		if k == "TITANOPS_DEDUP_WINDOW" {
+			return "soon"
+		}
+		return ""
+	})
+	if err == nil || !strings.Contains(err.Error(), "TITANOPS_DEDUP_WINDOW") {
+		t.Fatalf("want an error naming the variable, got %v", err)
+	}
+}

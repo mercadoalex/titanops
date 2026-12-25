@@ -2,7 +2,7 @@
 
 The core (`cmd/titanops`) reads its settings from environment variables. The Helm chart sets them on the gateway Deployment. A test (`cmd/titanops/chart_env_test.go`, run by `scripts/check-chart-rbac.sh`) renders the chart and fails if the Deployment sets a `TITANOPS_*` name the code never reads. Status: 🟡 built, not run in a cluster.
 
-An empty value means "not set". A value that is set and invalid stops the process at start with an error that names the variable (never a silent default), except `TITANOPS_DEDUP_WINDOW`, which still logs a warning and uses its default.
+An empty value means "not set". A value that is set and invalid stops the process at start with an error that names the variable (never a silent default), including `TITANOPS_DEDUP_WINDOW`.
 
 ## Core settings
 

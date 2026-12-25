@@ -120,11 +120,11 @@ func loadConfig(getenv func(string) string) (PlatformConfig, error) {
 	cfg.OTLPEndpoint = getenv(envOTLPEndpoint)
 
 	if dw := getenv(envDedupWindow); dw != "" {
-		if d, err := time.ParseDuration(dw); err == nil {
-			cfg.DedupWindow = d
-		} else {
-			log.Printf("WARN: invalid %s %q, using default %s", envDedupWindow, dw, cfg.DedupWindow)
+		d, err := time.ParseDuration(dw)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: not a valid duration", envDedupWindow)
 		}
+		cfg.DedupWindow = d
 	}
 
 	if v := getenv(envCorrelationWindow); v != "" {
@@ -325,6 +325,13 @@ func run(ctx context.Context, ln net.Listener, hooks runHooks) error {
 		}
 	}
 	log.Println("Platform kernel initialized with module lifecycle management")
+	// Stop running modules on any later start-up error. The normal shutdown calls StopAll
+	// too; a second call finds no running module and does nothing.
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stopCancel()
+		kernel.StopAll(stopCtx)
+	}()
 
 	// 6. Create API gateway (serves dashboard and exposes platform state)
 	gw := gateway.NewGateway()

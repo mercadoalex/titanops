@@ -256,8 +256,7 @@ helm install titanops titanops/titanops \
   --set earthworm.enabled=true \
   --set tlapix.enabled=true \
   --set ebeecontrol.enabled=true \
-  --set quack.enabled=true \
-  --set correlation.enabled=true
+  --set quack.enabled=true
 
 # Or install a single module
 helm install earthworm titanops/earthworm
