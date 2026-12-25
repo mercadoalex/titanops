@@ -38,7 +38,7 @@ ollinai:
   webhookHmacKey: ""
   riskPollInterval: 30s
   doraPollInterval: 5m
-  natsUrl: ""           # Auto-set from event bus if empty
+  natsUrl: ""           # Required when enabled: URL of your own NATS broker. This chart no longer deploys one (ADR 0004)
   bufferCapacity: 1000
   maxPayloadBytes: 65536
   metricsPort: 9090
@@ -50,41 +50,13 @@ ollinai:
       cpu: 500m
       memory: 256Mi
 
-# Correlation engine configuration
+# Correlation engine settings. The engine runs inside the core process (the gateway pod, ADR 0004),
+# not as a separate Deployment, so there is no replicas, image or resources here. The values reach the
+# binary as TITANOPS_CORRELATION_*; an invalid value stops the pod at start. See docs/configuration.md.
 correlation:
-  enabled: true
-  replicas: 1
-  image:
-    repository: titanops/correlation-engine
-    tag: "0.1.0"
-    pullPolicy: IfNotPresent
-  timeWindow: 120s
-  confidenceThreshold: 80
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
-
-# Event bus (NATS) configuration
-eventBus:
-  enabled: true
-  type: nats
-  replicas: 1
-  image:
-    repository: nats
-    tag: "2.10-alpine"
-    pullPolicy: IfNotPresent
-  port: 4222
-  resources:
-    requests:
-      cpu: 50m
-      memory: 64Mi
-    limits:
-      cpu: 200m
-      memory: 128Mi
+  timeWindow: 120s          # 10s to 600s
+  confidenceThreshold: 80   # 1 to 100
+  interval: 5s              # how often the engine correlates ingested events (1s or more)
 
 # API gateway configuration
 gateway:

@@ -12,6 +12,7 @@ info:
     Status labels used in `x-status` on each operation:
 
     * `built-legacy`: served under `/v1` by the gateway (🟡 built) and also under its legacy `/api/*` path.
+    * `built`: a public probe (`/livez`, `/readyz`) served by the gateway (🟡 built, not run on a cluster).
     * `planned`: no implementation exists (⚪ planned). The route answers `501` with the problem code `not_implemented`
       after authentication and the scope check. Do not generate a client that presents these as working.
 
@@ -73,24 +74,23 @@ paths:
       tags: [Operations]
       operationId: getLivez
       summary: Liveness probe
-      description: No authentication, no data. Not versioned. Replaces `/healthz` after one release.
+      description: No authentication, no data. Not versioned. `/healthz` is a deprecated alias of this route, kept for one release.
       security: []
-      x-status: planned
+      x-status: built
       responses:
         "200":
           description: The process is alive.
           content:
             text/plain:
               schema: { type: string, const: ok }
-        "501": { $ref: "#/components/responses/NotImplemented" }
   /readyz:
     get:
       tags: [Operations]
       operationId: getReadyz
       summary: Readiness probe
-      description: No authentication. The body never lists internals.
+      description: No authentication. The body never lists internals. It answers 503 until the process finished starting and again once a shutdown began.
       security: []
-      x-status: planned
+      x-status: built
       responses:
         "200":
           description: Ready to serve.
@@ -102,7 +102,6 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
-        "501": { $ref: "#/components/responses/NotImplemented" }
   /v1/info:
     get:
       tags: [Health]

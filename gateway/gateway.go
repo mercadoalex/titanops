@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"sync/atomic"
 )
 
 // Gateway is the main struct that wires together all gateway components.
@@ -16,7 +17,7 @@ type Gateway struct {
 	correlations *CorrelationStore
 	// incidents is what /v1/incidents and /api/correlations read. It is the in-memory
 	// correlations store until SetIncidentStore replaces it.
-	incidents    IncidentStore
+	incidents IncidentStore
 	// healthSource feeds /v1/modules/health and /api/health. Nil until SetModuleHealthSource:
 	// both routes then answer 503.
 	healthSource ModuleHealthSource
@@ -24,6 +25,7 @@ type Gateway struct {
 	auth         *Authenticator
 	info         func(context.Context) PlatformInfo
 	behindTLS    bool
+	ready        atomic.Bool // GET /readyz: set by the process once it finished starting
 	cursors      *cursorCodec
 	cursorKeyErr error // why cursors is nil
 	idem         *idempotencyStore

@@ -44,6 +44,37 @@ type PlatformInfo struct {
 // that owns them provides this. Until it is set, GET /v1/info answers 503 not_ready.
 func (g *Gateway) SetInfoProvider(f func(context.Context) PlatformInfo) { g.info = f }
 
+// SetReady states whether the process finished starting and may take traffic. GET /readyz
+// answers 503 not_ready until it is true, and again once the process sets it back to false
+// at the start of a shutdown. A new gateway is not ready.
+func (g *Gateway) SetReady(v bool) { g.ready.Store(v) }
+
+// Ready reports the value last given to SetReady.
+func (g *Gateway) Ready() bool { return g.ready.Load() }
+
+// v1Livez answers GET /livez. It needs no authentication and reveals nothing: a fixed
+// body, whatever the state of the platform.
+func (g *Gateway) v1Livez(w http.ResponseWriter, _ *http.Request) {
+	writeProbeOK(w)
+}
+
+// v1Readyz answers GET /readyz: 200 once SetReady(true), else a 503 problem with a fixed
+// text that names no component.
+func (g *Gateway) v1Readyz(w http.ResponseWriter, r *http.Request) {
+	if !g.ready.Load() {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "The platform is not ready to serve.")
+		return
+	}
+	writeProbeOK(w)
+}
+
+func writeProbeOK(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "ok")
+}
+
 // SetBehindTLSProxy states that an ingress or mesh terminates TLS, so responses carry
 // Strict-Transport-Security. NewGateway reads TITANOPS_GATEWAY_BEHIND_TLS_PROXY.
 func (g *Gateway) SetBehindTLSProxy(v bool) { g.behindTLS = v }
@@ -63,8 +94,8 @@ type v1Route struct {
 // v1Routes returns the route table.
 func v1Routes() []v1Route {
 	return []v1Route{
-		{Method: "GET", Path: "/livez", OperationID: "getLivez", Public: true, Planned: true},
-		{Method: "GET", Path: "/readyz", OperationID: "getReadyz", Public: true, Planned: true},
+		{Method: "GET", Path: "/livez", OperationID: "getLivez", Public: true, handle: (*Gateway).v1Livez},
+		{Method: "GET", Path: "/readyz", OperationID: "getReadyz", Public: true, handle: (*Gateway).v1Readyz},
 		{Method: "GET", Path: "/v1/info", OperationID: "getInfo", Scope: ScopeHealthRead, handle: (*Gateway).v1Info},
 		{Method: "GET", Path: "/v1/modules/health", OperationID: "listModuleHealth", Scope: ScopeHealthRead, handle: (*Gateway).v1ModuleHealth},
 		{Method: "GET", Path: "/v1/incidents", OperationID: "listIncidents", Scope: ScopeIncidentsRead, handle: (*Gateway).v1ListIncidents},

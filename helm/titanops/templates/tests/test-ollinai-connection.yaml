@@ -19,8 +19,12 @@ spec:
         - -c
         - |
           echo "Testing NATS connectivity..."
-          NATS_HOST="{{ include "titanops.fullname" . }}-event-bus"
-          NATS_PORT="{{ .Values.eventBus.port }}"
+          NATS_URL="{{ .Values.ollinai.natsUrl }}"
+          NATS_HOST=$(echo "${NATS_URL}" | sed -e 's|^[a-z]*://||' -e 's|/.*||' -e 's|:.*||')
+          NATS_PORT=$(echo "${NATS_URL}" | sed -e 's|^[a-z]*://||' -e 's|/.*||' -e 's|.*:||')
+          if [ -z "${NATS_PORT}" ] || [ "${NATS_PORT}" = "${NATS_HOST}" ]; then
+            NATS_PORT=4222
+          fi
           if ! timeout 10 sh -c "until nc -z ${NATS_HOST} ${NATS_PORT}; do sleep 1; done"; then
             echo "FAIL: Cannot connect to NATS at ${NATS_HOST}:${NATS_PORT} within 10 seconds"
             exit 1

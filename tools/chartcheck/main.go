@@ -4,7 +4,9 @@
 //   - no Role or ClusterRole may reach Secrets or use a wildcard resource;
 //   - no Role or ClusterRole may carry a write verb (create, update, patch, delete, deletecollection)
 //     or a privilege-escalation verb (escalate, bind, impersonate), or a wildcard verb;
-//   - every pod template must set automountServiceAccountToken explicitly.
+//   - every pod template must set automountServiceAccountToken explicitly;
+//   - no workload or Service may be named *-correlation or *-event-bus: the correlation engine runs
+//     inside the core process and the chart deploys no event bus (ADR 0004).
 //
 // With -forbid-roles it also fails if any Role or ClusterRole is present at all (the default values
 // render none).
@@ -18,6 +20,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -46,6 +49,9 @@ var forbiddenVerbs = map[string]bool{
 	"escalate": true, "bind": true, "impersonate": true,
 }
 
+// removedComponents are name suffixes of components ADR 0004 removed as separate deployments.
+var removedComponents = []string{"-correlation", "-event-bus"}
+
 // Check returns every violation found in the manifests, sorted.
 func Check(manifests []byte, forbidRoles bool) ([]string, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(manifests))
@@ -57,6 +63,14 @@ func Check(manifests []byte, forbidRoles bool) ([]string, error) {
 				break
 			}
 			return nil, fmt.Errorf("parsing manifests: %w", err)
+		}
+		switch d.Kind {
+		case "Deployment", "StatefulSet", "DaemonSet", "Service":
+			for _, suffix := range removedComponents {
+				if strings.HasSuffix(d.Metadata.Name, suffix) {
+					out = append(out, fmt.Sprintf("%s %q: the correlation engine runs in the core process and there is no event bus (ADR 0004)", d.Kind, d.Metadata.Name))
+				}
+			}
 		}
 		switch d.Kind {
 		case "Role", "ClusterRole":

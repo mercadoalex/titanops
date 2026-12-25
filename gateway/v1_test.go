@@ -353,12 +353,6 @@ func TestV1PlannedRoutesServeNoData(t *testing.T) {
 	if after := len(gw.actions.Recent(context.Background(), 0, time.Time{})); after != before {
 		t.Error("a planned route created an action")
 	}
-	// The probes are public and not implemented.
-	for _, p := range []string{"/livez", "/readyz"} {
-		if rec := send(mux, "GET", p, "", "", nil); rec.Code != 501 {
-			t.Errorf("%s: %d, want 501", p, rec.Code)
-		}
-	}
 }
 
 func TestV1AuthFailsClosedWithAProblem(t *testing.T) {
@@ -467,5 +461,35 @@ func TestScopeMapping(t *testing.T) {
 	}
 	if Role("").HasScope(ScopeHealthRead) || Role("root").HasScope(ScopeHealthRead) {
 		t.Error("an unknown role holds a scope")
+	}
+}
+
+func TestProbesLivezAlwaysReadyzFollowsSetReady(t *testing.T) {
+	gw, mux := seededGateway(t)
+	sp, _ := loadSpec()
+	// A new gateway is live and not ready, and neither probe needs a token.
+	if gw.Ready() {
+		t.Fatal("a new gateway is ready")
+	}
+	rec := send(mux, "GET", "/livez", "", "", nil)
+	if rec.Code != 200 || rec.Body.String() != "ok" {
+		t.Errorf("/livez: %d %q", rec.Code, rec.Body.String())
+	}
+	checkProblem(t, sp, "/readyz before SetReady", send(mux, "GET", "/readyz", "", "", nil), 503, CodeNotReady)
+	gw.SetReady(true)
+	rec = send(mux, "GET", "/readyz", "", "", nil)
+	if rec.Code != 200 || rec.Body.String() != "ok" {
+		t.Errorf("/readyz after SetReady: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("RateLimit-Limit") != "" {
+		t.Error("/readyz consumes a rate limit bucket")
+	}
+	gw.SetReady(false)
+	checkProblem(t, sp, "/readyz after SetReady(false)", send(mux, "GET", "/readyz", "", "", nil), 503, CodeNotReady)
+	if rec := send(mux, "GET", "/livez", "", "", nil); rec.Code != 200 {
+		t.Errorf("/livez while not ready: %d", rec.Code)
+	}
+	if rec := send(mux, "POST", "/readyz", "", "", nil); rec.Code != 405 {
+		t.Errorf("POST /readyz: %d, want 405", rec.Code)
 	}
 }

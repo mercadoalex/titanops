@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"github.com/mercadoalex/titanops/correlation"
@@ -33,11 +32,6 @@ func parseCorrelationInterval(raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s: must be at least %s", envCorrelationInterval, minCorrelationInterval)
 	}
 	return d, nil
-}
-
-// correlationIntervalFromEnv reads TITANOPS_CORRELATION_INTERVAL.
-func correlationIntervalFromEnv() (time.Duration, error) {
-	return parseCorrelationInterval(os.Getenv(envCorrelationInterval))
 }
 
 // enginePipelineEmitter is the kernel's EventEmitter. Every event a module emits through the

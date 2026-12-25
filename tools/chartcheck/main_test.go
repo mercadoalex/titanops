@@ -69,3 +69,20 @@ func TestBadYAML(t *testing.T) {
 		t.Fatal("want a parse error")
 	}
 }
+
+func TestRemovedComponentsAreFlagged(t *testing.T) {
+	for _, y := range []string{
+		`{kind: Deployment, metadata: {name: r-titanops-correlation}, spec: {template: {spec: {automountServiceAccountToken: false}}}}`,
+		`{kind: Service, metadata: {name: r-titanops-event-bus}}`,
+		`{kind: StatefulSet, metadata: {name: r-event-bus}, spec: {template: {spec: {automountServiceAccountToken: false}}}}`,
+	} {
+		got, err := Check([]byte(y), false)
+		if err != nil || len(got) != 1 || !strings.Contains(got[0], "ADR 0004") {
+			t.Errorf("%s: want one ADR 0004 violation, got %v %v", y, got, err)
+		}
+	}
+	// The gateway keeps passing.
+	if got, _ := Check([]byte(`{kind: Service, metadata: {name: r-titanops-gateway}}`), false); len(got) != 0 {
+		t.Errorf("gateway Service flagged: %v", got)
+	}
+}

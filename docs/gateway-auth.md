@@ -1,6 +1,6 @@
 # Gateway Authentication
 
-The platform's HTTP API requires a bearer token: the `/v1` routes and the legacy `/api/*` aliases (deprecated, sunset 2027-06-30). Only `/healthz` is public, and it reveals nothing. `/livez` and `/readyz` are also public, and answer `501` until they are implemented.
+The platform's HTTP API requires a bearer token: the `/v1` routes and the legacy `/api/*` aliases (deprecated, sunset 2027-06-30). Only the probes are public, and they reveal nothing: `/livez` and `/readyz` (🟡 built in F3.4), and `/healthz`, a deprecated alias of `/livez` kept for one release. `/readyz` answers `503` until the process finished starting and during shutdown.
 
 ## Behavior
 

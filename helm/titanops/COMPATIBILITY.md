@@ -6,9 +6,11 @@ This document defines the version compatibility between the TitanOps umbrella ch
 
 ## Current Compatibility Matrix
 
-| Umbrella Chart Version | Tlapix | Earthworm | eBeeControl | Quack | Correlation Engine | API Gateway | Dashboard |
-|------------------------|--------|-----------|-------------|-------|--------------------|-------------|-----------|
-| 0.1.x                 | >=0.1.0 | >=0.1.0   | >=0.1.0     | >=0.1.0 | >=0.1.0          | >=0.1.0     | >=0.1.0   |
+| Umbrella Chart Version | Tlapix | Earthworm | eBeeControl | Quack | Core (API gateway, kernel, in-process correlation engine) | Dashboard |
+|------------------------|--------|-----------|-------------|-------|---------------------------------------------------------|-----------|
+| 0.1.x                 | >=0.1.0 | >=0.1.0   | >=0.1.0     | >=0.1.0 | >=0.1.0                                                 | >=0.1.0   |
+
+The correlation engine is not a separate Deployment (ADR 0004). The chart deploys no event bus either: `ollinai.natsUrl` must point at your own broker when OllinAI is enabled.
 
 ## Shared Library Compatibility
 

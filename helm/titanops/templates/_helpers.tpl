@@ -131,7 +131,7 @@ true
 Check if any platform component is enabled.
 */}}
 {{- define "titanops.anyComponentEnabled" -}}
-{{- if or (include "titanops.anyModuleEnabled" .) .Values.correlation.enabled .Values.gateway.enabled .Values.dashboard.enabled .Values.eventBus.enabled -}}
+{{- if or (include "titanops.anyModuleEnabled" .) .Values.gateway.enabled .Values.dashboard.enabled -}}
 true
 {{- end -}}
 {{- end }}

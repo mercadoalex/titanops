@@ -13,6 +13,7 @@ require (
 	github.com/mercadoalex/titanops/shared/titanops-export v0.0.0
 	github.com/mercadoalex/titanops/shared/titanops-events v0.0.0
 	github.com/mercadoalex/titanops/shared/titanops-platform v0.0.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 replace (

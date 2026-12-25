@@ -208,8 +208,11 @@ func checkRouteTable(r reporter, sp *spec, g *Gateway) {
 		if (op.Status == "planned") != rt.Planned {
 			r.Errorf("%s: x-status %q in the spec but Planned=%v in the gateway", k, op.Status, rt.Planned)
 		}
-		if op.Status != "planned" && op.Status != "built-legacy" {
-			r.Errorf("%s: x-status %q is neither built-legacy nor planned", k, op.Status)
+		if op.Status != "planned" && op.Status != "built-legacy" && op.Status != "built" {
+			r.Errorf("%s: x-status %q is not built, built-legacy or planned", k, op.Status)
+		}
+		if op.Status == "built" && !op.Public {
+			r.Errorf("%s: x-status built is only for the public probes", k)
 		}
 		if op.Public != rt.Public {
 			r.Errorf("%s: public=%v in the spec, %v in the gateway", k, op.Public, rt.Public)
