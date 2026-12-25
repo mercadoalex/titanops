@@ -6,7 +6,7 @@ The umbrella chart grants the least privilege it can. A script renders the chart
 
 | Object | Purpose | Permissions |
 |---|---|---|
-| ServiceAccount `<release>-titanops-sa` | Correlation, dashboard, event bus, OllinAI adapter | **None.** No API token is mounted |
+| ServiceAccount `<release>-titanops-sa` | Dashboard, OllinAI adapter (the correlation engine runs in the core, and the chart deploys no event bus: [ADR 0004](adr/0004-core-topology.md)) | **None.** No API token is mounted |
 | ServiceAccount `<release>-titanops-core-sa` | The platform core (gateway pod, which hosts the in-process modules) | **None by default.** A token is mounted only when a module's read access is switched on |
 | ClusterRole `<release>-titanops-<module>-read` | One per module, created only when `rbac.readOnly.<module>` is `true` and the module is enabled | `get`, `list`, `watch` on the objects listed in `values.yaml`. Never Secrets |
 
@@ -38,5 +38,5 @@ when a Role or ClusterRole:
 - reaches `secrets` or a wildcard resource;
 - carries `create`, `update`, `patch`, `delete`, `deletecollection`, `escalate`, `bind`, `impersonate` or `*`;
 
-or when a workload leaves `automountServiceAccountToken` unset. With default values it also fails if any Role or
-ClusterRole is rendered. CI runs it on every pull request.
+or when a workload leaves `automountServiceAccountToken` unset, or when a Deployment, StatefulSet, DaemonSet or Service is named `*-correlation` or `*-event-bus` (the correlation engine and the event bus are not separate workloads since F3.4). With default values it also fails if any Role or
+ClusterRole is rendered. The script also runs the `cmd/titanops` chart tests: they render the gateway Deployment, fail if it sets a `TITANOPS_*` name the code never reads, and start the binary logic with the rendered values to probe `/livez` and `/readyz`. CI runs it on every pull request.

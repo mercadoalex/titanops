@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,7 +21,19 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modules := g.health.All(r.Context())
+	if g.healthSource == nil {
+		http.Error(w, "module health is not available", http.StatusServiceUnavailable)
+		return
+	}
+	records, err := g.healthSource.ListModuleHealth(r.Context())
+	if err != nil {
+		http.Error(w, "module health is not available", http.StatusServiceUnavailable)
+		return
+	}
+	modules := make([]ModuleHealth, 0, len(records))
+	for _, m := range records {
+		modules = append(modules, ModuleHealth{Module: m.Module, Status: legacyHealthStatus(m.State), Since: m.LastCheck})
+	}
 	writeJSON(w, http.StatusOK, modules)
 }
 
@@ -68,9 +81,15 @@ func (g *Gateway) handleCorrelations(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	incidents := g.correlations.Since(r.Context(), time.Now().Add(-window))
-	if incidents == nil {
-		incidents = []CorrelatedIncident{}
+	page, err := g.incidents.ListIncidents(r.Context(), IncidentQuery{After: time.Now().Add(-window), Sort: SortDetectedAtAsc})
+	if err != nil {
+		log.Printf("gateway: list incidents failed: %v", err)
+		http.Error(w, "incident store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	incidents := make([]CorrelatedIncident, 0, len(page.Items))
+	for _, rec := range page.Items {
+		incidents = append(incidents, FromIncident(rec.Incident, rec.Extra))
 	}
 	writeJSON(w, http.StatusOK, incidents)
 }

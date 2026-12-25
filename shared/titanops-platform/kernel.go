@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,8 +31,11 @@ const (
 type RuntimeKernel struct {
 	mu      sync.RWMutex
 	modules map[string]moduleEntry
-	subs    []subscription
-	logger  *log.Logger
+	// lastEvent is when each registered module last emitted an accepted event. Only
+	// registered module ids are recorded, so the map is bounded by the module count.
+	lastEvent map[string]time.Time
+	subs      []subscription
+	logger    *log.Logger
 
 	// Services provided to modules (set before Start).
 	emitter   EventEmitter
@@ -76,6 +80,7 @@ type EventEmitter interface {
 func NewKernel(clusterID string) *RuntimeKernel {
 	return &RuntimeKernel{
 		modules:   make(map[string]moduleEntry),
+		lastEvent: make(map[string]time.Time),
 		configs:   make(map[string]json.RawMessage),
 		clusterID: clusterID,
 		logger:    log.New(os.Stderr, "[titanops:kernel] ", log.LstdFlags|log.Lmsgprefix),
@@ -266,6 +271,52 @@ func (k *RuntimeKernel) HealthCheckAll(ctx context.Context) map[string]HealthSta
 	return results
 }
 
+// ModuleStatus is a point-in-time view of one registered module.
+type ModuleStatus struct {
+	// ID and Version identify the module.
+	ID      string
+	Version string
+	// State is the lifecycle state in the kernel.
+	State ModuleState
+	// LastEvent is when the module last emitted an accepted event. Zero if it never did.
+	LastEvent time.Time
+	// Health is the module's own health report. It is set only for running modules:
+	// the kernel does not call HealthCheck on a module that is not running.
+	Health *HealthStatus
+}
+
+// ModuleStatuses returns the status of every registered module, sorted by id. Running
+// modules are asked for their health concurrently, each with the health check timeout
+// and panic recovery. A module in any other state is reported without a health call.
+func (k *RuntimeKernel) ModuleStatuses(ctx context.Context) []ModuleStatus {
+	k.mu.RLock()
+	out := make([]ModuleStatus, 0, len(k.modules))
+	mods := make([]Module, 0, len(k.modules))
+	for id, entry := range k.modules {
+		out = append(out, ModuleStatus{
+			ID: id, Version: entry.module.Version(), State: entry.state, LastEvent: k.lastEvent[id],
+		})
+		mods = append(mods, entry.module)
+	}
+	k.mu.RUnlock()
+
+	var wg sync.WaitGroup
+	for i := range out {
+		if out[i].State != ModuleRunning {
+			continue
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			h := k.checkModuleHealth(ctx, out[i].ID, mods[i])
+			out[i].Health = &h
+		}(i)
+	}
+	wg.Wait()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 // checkModuleHealth runs a single health check with timeout and panic recovery.
 func (k *RuntimeKernel) checkModuleHealth(ctx context.Context, id string, m Module) (status HealthStatus) {
 	defer func() {
@@ -301,6 +352,13 @@ func (k *RuntimeKernel) Emit(ctx context.Context, legacy export.Event) error {
 		k.logger.Printf("dropped an event at the kernel edge: %v", err)
 		return fmt.Errorf("event rejected at the kernel edge: %w", err)
 	}
+
+	// Record the emission time for registered modules only.
+	k.mu.Lock()
+	if _, registered := k.modules[event.Source.Module]; registered {
+		k.lastEvent[event.Source.Module] = time.Now().UTC()
+	}
+	k.mu.Unlock()
 
 	// Also dispatch to local subscribers.
 	k.mu.RLock()

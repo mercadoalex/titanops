@@ -329,9 +329,9 @@ The in-cluster product does not depend on AWS.
 
 | Component | Role | Language | Deployed as | Identity and privilege | Status |
 |---|---|---|---|---|---|
-| titanops-core | Ingest, correlation, policy, approval, API, dashboard | Go | 1 Deployment | No node privilege, no workload write | 🟡 libraries and partial wiring. Ingest, approval, storage ⚪ |
+| titanops-core | Ingest, correlation, policy, approval, API, dashboard | Go | 1 Deployment (`<release>-titanops-gateway`; probes `/livez` and `/readyz`, 🟡 F3.4) | No node privilege, no workload write | 🟡 libraries and partial wiring. Ingest, approval, storage ⚪ |
 | Gateway and dashboard | API and UI | Go, TypeScript and React | Part of the core | Bearer tokens, viewer and operator | 🟡 auth merged. Data is not wired |
-| Correlation engine | Groups events into incidents | Go | Library | | 🟡 never fed events |
+| Correlation engine | Groups events into incidents | Go | In-process in the core (no Deployment of its own, no gRPC service: ADR 0004) | | 🟡 fed by the kernel emitter (F3.1), read by the gateway (F3.2). No real module emits yet |
 | Exporters | OTLP, Splunk, Dynatrace, Datadog, signed CloudEvents webhook | Go | Library | Network policy on destinations | 🟡 real HTTP. Not run against real vendors. The binary still wires stubs |
 | Source and Enricher interfaces | Read signals and context | Go | Library | | 🟡 Prometheus source. OTLP receiver ⚪ |
 | Earthworm agent | Node health, eBPF probes | Go and C | DaemonSet | Host PID, capabilities | 🟡 simulated data. Ingest auth ⚪ |

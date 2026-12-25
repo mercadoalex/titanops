@@ -40,7 +40,20 @@ type EngineConfig struct {
 	// Events tunes events validation on every ingest path (clock, module registry, accepted
 	// time window). The zero value uses the events package defaults.
 	Events events.Options
+	// MaxIncidents bounds how many incidents the engine keeps. When it is exceeded the oldest
+	// incident is evicted and counted (EvictedIncidents). Zero uses DefaultMaxIncidents.
+	MaxIncidents int
+	// MaxWindowEvents bounds how many events the sliding window keeps. When it is exceeded the
+	// oldest event is dropped and counted (DroppedWindowEvents). Zero uses
+	// DefaultMaxWindowEvents.
+	MaxWindowEvents int
 }
+
+// Default memory bounds, used when EngineConfig leaves the field at zero.
+const (
+	DefaultMaxIncidents    = 10000
+	DefaultMaxWindowEvents = 50000
+)
 
 // AutoActionConfig defines a configurable auto-action.
 type AutoActionConfig struct {
@@ -148,6 +161,12 @@ func ValidateConfig(cfg EngineConfig) error {
 			Message: "must be between 1 and 100",
 		}
 	}
+	if cfg.MaxIncidents < 0 {
+		return &ConfigError{Field: "MaxIncidents", Value: strconv.Itoa(cfg.MaxIncidents), Message: "must not be negative"}
+	}
+	if cfg.MaxWindowEvents < 0 {
+		return &ConfigError{Field: "MaxWindowEvents", Value: strconv.Itoa(cfg.MaxWindowEvents), Message: "must not be negative"}
+	}
 	return nil
 }
 
@@ -162,6 +181,13 @@ type Engine struct {
 	idGen     func() string
 	dedup     *dedupCache
 	opts      events.Options
+
+	// reported maps the ID of an event that was part of a reported incident to the time it was
+	// reported. An entry is pruned once the window is older than TimeWindow, which is after the
+	// event itself left the window.
+	reported        map[string]time.Time
+	evictedIncident uint64
+	droppedEvents   uint64
 }
 
 // NewEngine creates a new correlation engine with the given configuration.
@@ -170,7 +196,14 @@ func NewEngine(cfg EngineConfig, exporter export.Exporter, actions ActionExecuto
 	if err := ValidateConfig(cfg); err != nil {
 		return nil, err
 	}
+	if cfg.MaxIncidents == 0 {
+		cfg.MaxIncidents = DefaultMaxIncidents
+	}
+	if cfg.MaxWindowEvents == 0 {
+		cfg.MaxWindowEvents = DefaultMaxWindowEvents
+	}
 	return &Engine{
+		reported: make(map[string]time.Time),
 		config:   cfg,
 		events:   make([]TimedEvent, 0),
 		exporter: exporter,
@@ -248,15 +281,21 @@ func (e *Engine) store(event events.Event) {
 		ReceivedAt: now,
 	})
 
-	// Prune events outside the time window.
+	// Prune events outside the time window, then enforce the size bound.
 	e.pruneEventsLocked(now)
+	if over := len(e.events) - e.config.MaxWindowEvents; over > 0 {
+		e.events = append([]TimedEvent(nil), e.events[over:]...)
+		e.droppedEvents += uint64(over)
+	}
 
 	// Periodically prune the dedup cache too.
 	e.dedup.Prune(now)
 }
 
 // Correlate analyzes the current event window and generates correlated incidents.
-// It returns newly detected incidents. It is safe for concurrent use.
+// It returns newly detected incidents. A group yields an incident only if it holds at least
+// one event that no earlier incident reported, so calling Correlate again without new events
+// returns nothing. It is safe for concurrent use.
 func (e *Engine) Correlate(ctx context.Context) ([]CorrelatedIncident, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -267,6 +306,11 @@ func (e *Engine) Correlate(ctx context.Context) ([]CorrelatedIncident, error) {
 
 	now := time.Now()
 	e.pruneEventsLocked(now)
+	for id, at := range e.reported {
+		if now.Sub(at) > e.config.TimeWindow {
+			delete(e.reported, id)
+		}
+	}
 
 	// Group events by shared attributes.
 	groups := e.groupEvents()
@@ -276,6 +320,10 @@ func (e *Engine) Correlate(ctx context.Context) ([]CorrelatedIncident, error) {
 		// Require at least 2 distinct modules.
 		modules := distinctModules(group)
 		if len(modules) < 2 {
+			continue
+		}
+		// Skip a group whose events were all reported already.
+		if !e.hasUnreported(group) {
 			continue
 		}
 
@@ -342,6 +390,13 @@ func (e *Engine) Correlate(ctx context.Context) ([]CorrelatedIncident, error) {
 		}
 
 		e.incidents = append(e.incidents, incident)
+		if over := len(e.incidents) - e.config.MaxIncidents; over > 0 {
+			e.incidents = append([]CorrelatedIncident(nil), e.incidents[over:]...)
+			e.evictedIncident += uint64(over)
+		}
+		for _, ev := range group.events {
+			e.reported[ev.ID] = now
+		}
 		newIncidents = append(newIncidents, incident)
 
 		// Emit to export adapters.
@@ -378,6 +433,50 @@ func (e *Engine) GetIncidents(ctx context.Context, filter IncidentFilter) ([]Cor
 		result = append(result, inc)
 	}
 	return result, nil
+}
+
+// ListIncidents returns up to limit incidents, newest first. A limit of zero or less returns
+// all of them.
+func (e *Engine) ListIncidents(ctx context.Context, limit int) ([]CorrelatedIncident, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	n := len(e.incidents)
+	if limit > 0 && limit < n {
+		n = limit
+	}
+	out := make([]CorrelatedIncident, 0, n)
+	for i := len(e.incidents) - 1; i >= 0 && len(out) < n; i-- {
+		out = append(out, e.incidents[i])
+	}
+	return out, nil
+}
+
+// EvictedIncidents returns how many incidents were evicted because of MaxIncidents.
+func (e *Engine) EvictedIncidents() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.evictedIncident
+}
+
+// DroppedWindowEvents returns how many window events were dropped because of MaxWindowEvents.
+func (e *Engine) DroppedWindowEvents() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.droppedEvents
+}
+
+// hasUnreported reports whether the group holds an event no incident has reported yet.
+// Must be called with e.mu held.
+func (e *Engine) hasUnreported(g eventGroup) bool {
+	for _, ev := range g.events {
+		if _, ok := e.reported[ev.ID]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // pruneEventsLocked removes events outside the time window.

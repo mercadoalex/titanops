@@ -26,9 +26,6 @@ spec:
             - name: http
               containerPort: {{ .Values.gateway.port }}
               protocol: TCP
-            - name: metrics
-              containerPort: 9090
-              protocol: TCP
           env:
             - name: TITANOPS_CLUSTER_NAME
               valueFrom:
@@ -40,6 +37,18 @@ spec:
                 configMapKeyRef:
                   name: {{ include "titanops.configMapName" . }}
                   key: otlp-endpoint
+            - name: TITANOPS_MODEL_DIR
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "titanops.configMapName" . }}
+                  key: ai-model-path
+            # The correlation engine runs inside this process (ADR 0004). These are its settings.
+            - name: TITANOPS_CORRELATION_TIME_WINDOW
+              value: {{ .Values.correlation.timeWindow | quote }}
+            - name: TITANOPS_CORRELATION_CONFIDENCE_THRESHOLD
+              value: {{ .Values.correlation.confidenceThreshold | quote }}
+            - name: TITANOPS_CORRELATION_INTERVAL
+              value: {{ .Values.correlation.interval | quote }}
             {{- if .Values.gateway.auth.existingSecret }}
             - name: TITANOPS_GATEWAY_TOKENS_FILE
               value: /etc/titanops/gateway-auth/{{ .Values.gateway.auth.secretKey }}
@@ -91,10 +100,6 @@ spec:
             {{- end }}
             - name: TITANOPS_GATEWAY_PORT
               value: {{ .Values.gateway.port | quote }}
-            - name: TITANOPS_CORRELATION_URL
-              value: "http://{{ include "titanops.fullname" . }}-correlation:50051"
-            - name: TITANOPS_EVENT_BUS_URL
-              value: "nats://{{ include "titanops.fullname" . }}-event-bus:{{ .Values.eventBus.port }}"
           livenessProbe:
             {{- if .Values.gateway.tls.clientCAKey }}
             # kubelet cannot present a client certificate, so with mTLS only the port is checked.
@@ -102,7 +107,7 @@ spec:
               port: {{ .Values.gateway.port }}
             {{- else }}
             httpGet:
-              path: /healthz
+              path: /livez
               port: {{ .Values.gateway.port }}
               {{- if .Values.gateway.tls.existingSecret }}
               scheme: HTTPS

@@ -55,9 +55,9 @@ headers ([section 10](#10-rate-limiting)), the configuration-time separation-of-
 over the spec's `x-required-scopes` with mutation tests of the guard, and `GET /v1/info` data from `cmd/titanops` (`SetInfoProvider`).
 
 **Not built (⚪):** OIDC, scopes carried by a token, the events store, actions and approvals (F4), ingest (F3), single-resource `GET` for incidents and actions,
-a working `/livez` and `/readyz` (both answer `501`), the OllinAI contract repair (F2.5), a durable audit trail
+the OllinAI contract repair (F2.5), a durable audit trail
 (F3.6, F3.7), and the audit fields `id`, `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash`, `hash`.
-`/v1/modules/health` serves the gateway's seeded health store, not the kernel (the kernel aggregation lives in `cmd/titanops`).
+`/v1/modules/health` reads a `ModuleHealthSource` that `cmd/titanops` backs with the kernel (F3.3, 🟡). A module that is not running is `unhealthy` with its lifecycle state in `message`. Without a source the route answers `503 not_ready`.
 In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
 
 ## 1. Scope and principles
@@ -86,7 +86,7 @@ not cover the agent-to-core channel (gRPC with mTLS, F3.8) or module-local endpo
 | Legacy `/api/*` | Kept for one release after `/v1` ships, then removed ([f2-contract-plan](f2-contract-plan.md) 4b). It carries the deprecation headers from the first `/v1` release. 4b-1 sets `Deprecation: true`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and `Link: <successor>; rel="successor-version"` on every legacy route. The date is about 6.5 months after 2026-12-10: it meets the 90 day minimum and leaves one tagged release and the dashboard switch (F2.4c, done) in between. Bodies and plain text errors of the legacy routes are unchanged | Decided in the plan. 🟡 headers built, removal ⚪ |
 | OpenAPI is the source | The file is edited first. The Go handlers and the TypeScript client follow it. A conformance test in the gateway module (`openapi_conformance_test.go`, run by `go test` in CI build-and-test) checks that the gateway matches the file | Agreed in principle. 🟡 test built (4b-1), client ⚪ |
 
-Unauthenticated operational routes (`/livez`, `/readyz`) are **not versioned**. They are for probes and their body is fixed.
+Unauthenticated operational routes (`/livez`, `/readyz`) are **not versioned**. They are for probes and their body is fixed. 🟡 Built in F3.4 (not run in a cluster): `/livez` answers `200 ok` while the process runs. `/readyz` answers `503 not_ready` (`problem+json`, fixed text, no component names) until the process finished starting, and again as soon as a shutdown begins, then `200 ok`. Neither route needs a token or consumes a rate limit bucket.
 
 ## 3. Resource naming
 
@@ -326,7 +326,7 @@ Rules:
 ## 10. Rate limiting
 
 🟡 Built per [gateway-auth](gateway-auth.md): token buckets per client IP, per identity and for failed authentication per IP.
-Over the limit: `429` with `Retry-After` (seconds). `/healthz` is not limited.
+Over the limit: `429` with `Retry-After` (seconds). `/livez`, `/readyz` and `/healthz` are not limited.
 
 Standard additions, **Proposed**:
 
@@ -381,7 +381,7 @@ An incident is the correlation engine's output: a group of related events across
 | `detected_at`, `action_taken`, `action_outcome` | Same |
 | (none) | `event_ids`: UUIDs of the events that formed it. Added with F3.2, ⚪ |
 
-The route is `GET /v1/incidents` (🟡 data exists today as `/api/correlations`, in memory and seeded; nothing feeds the engine yet, see
+The route is `GET /v1/incidents` (🟡 served from the correlation engine through the `IncidentStore` port since F3.2; no real module emits yet, see
 [STATUS](STATUS.md)). The rename from "correlations" to "incidents" is Proposed.
 
 ## 13. Compatibility with today's routes
@@ -391,9 +391,9 @@ for one release after `/v1` ships.
 
 | Today | Method | Role | `/v1` | Scope | Differences |
 |---|---|---|---|---|---|
-| `/healthz` | GET | none | `/livez` and `/readyz` (⚪ not under `/v1`) | none | `/healthz` kept one release. `/readyz` reports readiness without internals |
+| `/healthz` | GET | none | `/livez` and `/readyz` (🟡 built in F3.4, not under `/v1`) | none | `/healthz` is a deprecated alias of `/livez` (same body, `Deprecation: true` header), kept one release. `/readyz` reports readiness without internals |
 | `/api/info` | GET | viewer | `GET /v1/info` | `health:read` | Version, cluster id, component flags. Same fields |
-| `/api/health` | GET | viewer | merged into `GET /v1/modules/health` | `health:read` | Returns **seeded** data today. Two health routes exist with different state words (`operational`/`degraded`/`unavailable` vs `healthy`/`degraded`/`unhealthy`). `/v1` has one, with `healthy`/`degraded`/`unhealthy` (the kernel's words) |
+| `/api/health` | GET | viewer | merged into `GET /v1/modules/health` | `health:read` | Reads the same kernel-backed source as `/v1/modules/health` (F3.3); `unhealthy` is `unavailable` here, and it answers `503` without a source. Two health routes exist with different state words (`operational`/`degraded`/`unavailable` vs `healthy`/`degraded`/`unhealthy`). `/v1` has one, with `healthy`/`degraded`/`unhealthy` (the kernel's words) |
 | `/api/modules/health` | GET | viewer | `GET /v1/modules/health` | `health:read` | Today a JSON object keyed by module id. `/v1` returns `items`, each with `module` |
 | `/api/correlations?window=60m` | GET | viewer | `GET /v1/incidents?detected_after=...` | `incidents:read` | Renamed. `window` becomes `detected_after`. Paginated. Bare array becomes `items` |
 | (none) | GET | viewer | `GET /v1/incidents/{incident_id}` | `incidents:read` | New |

@@ -72,6 +72,7 @@ func limitedGateway(t *testing.T, l Limits) http.Handler {
 	a := testAuthenticator(t)
 	a.SetLimits(l)
 	gw.SetAuthenticator(a)
+	gw.SetModuleHealthSource(oneModuleHealth())
 	mux := http.NewServeMux()
 	gw.RegisterRoutes(mux)
 	return mux

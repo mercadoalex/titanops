@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"mime"
 	"net/http"
@@ -43,6 +44,37 @@ type PlatformInfo struct {
 // that owns them provides this. Until it is set, GET /v1/info answers 503 not_ready.
 func (g *Gateway) SetInfoProvider(f func(context.Context) PlatformInfo) { g.info = f }
 
+// SetReady states whether the process finished starting and may take traffic. GET /readyz
+// answers 503 not_ready until it is true, and again once the process sets it back to false
+// at the start of a shutdown. A new gateway is not ready.
+func (g *Gateway) SetReady(v bool) { g.ready.Store(v) }
+
+// Ready reports the value last given to SetReady.
+func (g *Gateway) Ready() bool { return g.ready.Load() }
+
+// v1Livez answers GET /livez. It needs no authentication and reveals nothing: a fixed
+// body, whatever the state of the platform.
+func (g *Gateway) v1Livez(w http.ResponseWriter, _ *http.Request) {
+	writeProbeOK(w)
+}
+
+// v1Readyz answers GET /readyz: 200 once SetReady(true), else a 503 problem with a fixed
+// text that names no component.
+func (g *Gateway) v1Readyz(w http.ResponseWriter, r *http.Request) {
+	if !g.ready.Load() {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "The platform is not ready to serve.")
+		return
+	}
+	writeProbeOK(w)
+}
+
+func writeProbeOK(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "ok")
+}
+
 // SetBehindTLSProxy states that an ingress or mesh terminates TLS, so responses carry
 // Strict-Transport-Security. NewGateway reads TITANOPS_GATEWAY_BEHIND_TLS_PROXY.
 func (g *Gateway) SetBehindTLSProxy(v bool) { g.behindTLS = v }
@@ -62,8 +94,8 @@ type v1Route struct {
 // v1Routes returns the route table.
 func v1Routes() []v1Route {
 	return []v1Route{
-		{Method: "GET", Path: "/livez", OperationID: "getLivez", Public: true, Planned: true},
-		{Method: "GET", Path: "/readyz", OperationID: "getReadyz", Public: true, Planned: true},
+		{Method: "GET", Path: "/livez", OperationID: "getLivez", Public: true, handle: (*Gateway).v1Livez},
+		{Method: "GET", Path: "/readyz", OperationID: "getReadyz", Public: true, handle: (*Gateway).v1Readyz},
 		{Method: "GET", Path: "/v1/info", OperationID: "getInfo", Scope: ScopeHealthRead, handle: (*Gateway).v1Info},
 		{Method: "GET", Path: "/v1/modules/health", OperationID: "listModuleHealth", Scope: ScopeHealthRead, handle: (*Gateway).v1ModuleHealth},
 		{Method: "GET", Path: "/v1/incidents", OperationID: "listIncidents", Scope: ScopeIncidentsRead, handle: (*Gateway).v1ListIncidents},
@@ -450,6 +482,7 @@ func utc(t time.Time) time.Time { return t.UTC() }
 type v1ModuleHealth struct {
 	Module    string    `json:"module"`
 	State     string    `json:"state"`
+	Message   string    `json:"message,omitempty"`
 	LastCheck time.Time `json:"last_check"`
 }
 
@@ -544,17 +577,26 @@ func toV1Action(a AutonomousAction) v1Action {
 	}
 }
 
-// healthState maps the state words of the legacy health store to the kernel words that
-// /v1 uses. An unknown word is passed through: the enum is open.
-func healthState(legacy string) string {
-	switch legacy {
-	case "operational":
-		return "healthy"
-	case "unavailable":
-		return "unhealthy"
+// legacyHealthStatus maps a health state of the port to the words of the legacy /api/health.
+func legacyHealthStatus(state string) string {
+	switch state {
+	case HealthStateHealthy:
+		return "operational"
+	case HealthStateDegraded:
+		return "degraded"
 	default:
-		return legacy
+		return "unavailable"
 	}
+}
+
+// maxHealthMessage is the maxLength of ModuleHealth.message in the OpenAPI file.
+const maxHealthMessage = 512
+
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }
 
 // ---- handlers ----
@@ -578,9 +620,20 @@ func (g *Gateway) v1ModuleHealth(w http.ResponseWriter, r *http.Request) {
 	if !newQuery(r).ok(w) {
 		return
 	}
+	if g.healthSource == nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Module health is not available.")
+		return
+	}
+	records, err := g.healthSource.ListModuleHealth(r.Context())
+	if err != nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Module health is not available.")
+		return
+	}
 	out := []v1ModuleHealth{}
-	for _, m := range g.health.All(r.Context()) {
-		out = append(out, v1ModuleHealth{Module: m.Module, State: healthState(m.Status), LastCheck: utc(m.Since)})
+	for _, m := range records {
+		out = append(out, v1ModuleHealth{
+			Module: m.Module, State: m.State, Message: truncateRunes(m.Message, maxHealthMessage), LastCheck: utc(m.LastCheck),
+		})
 	}
 	writeV1JSON(w, http.StatusOK, items{out})
 }
@@ -599,17 +652,25 @@ func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := []v1Incident{}
-	for _, in := range g.correlations.Since(r.Context(), time.Time{}) {
-		if hasAfter && !in.DetectedAt.After(after) {
-			continue
-		}
-		if hasMin && in.Confidence < minConf {
-			continue
-		}
-		if len(mods) > 0 && !anyShared(mods, in.Modules) {
-			continue
-		}
+	iq := IncidentQuery{Sort: IncidentSort(order), Modules: mods}
+	if hasAfter {
+		iq.After = after
+	}
+	if hasMin {
+		iq.MinConfidence = minConf
+	}
+	res, err := g.incidents.ListIncidents(r.Context(), iq)
+	if err != nil {
+		// The error can name internals (hosts, SQL). It goes to the log, never to the client.
+		log.Printf("gateway: list incidents failed: %v", err)
+		w.Header().Set("Retry-After", "5")
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Incidents are not available right now.")
+		return
+	}
+	out := make([]v1Incident, 0, len(res.Items))
+	pos := make([]pageItem, 0, len(res.Items))
+	for _, rec := range res.Items {
+		in := FromIncident(rec.Incident, rec.Extra)
 		attrs := in.MatchedAttrs
 		if attrs == nil {
 			attrs = []string{}
@@ -619,30 +680,7 @@ func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
 			MatchedAttributes: attrs, DetectedAt: utc(in.DetectedAt), ActionTaken: in.ActionTaken,
 			ActionOutcome: in.ActionOutcome,
 		})
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		var less, greater bool
-		switch order {
-		case "detected_at", "-detected_at":
-			less, greater = a.DetectedAt.Before(b.DetectedAt), a.DetectedAt.After(b.DetectedAt)
-		default:
-			less, greater = a.Confidence < b.Confidence, a.Confidence > b.Confidence
-		}
-		if !less && !greater {
-			return a.ID < b.ID
-		}
-		if order[0] == '-' {
-			return greater
-		}
-		return less
-	})
-	pos := make([]pageItem, len(out))
-	for i, in := range out {
-		pos[i] = pageItem{Key: int64(in.Confidence), ID: in.ID}
-		if order == "detected_at" || order == "-detected_at" {
-			pos[i].Key = in.DetectedAt.UnixNano()
-		}
+		pos = append(pos, pageItem{Key: recordKey(rec, iq.normalized().Sort), ID: in.IncidentID})
 	}
 	servePage(g, w, r, "listIncidents", order[0] == '-', page, out, pos)
 }

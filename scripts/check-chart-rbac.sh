@@ -22,3 +22,8 @@ echo "== every module read-only access switched on: read verbs only, no Secrets"
   --set rbac.readOnly.ebeecontrol=true \
   --set rbac.readOnly.quack=true \
   --set rbac.readOnly.tlapix=true | "$tmp/chartcheck"
+
+echo "== no correlation or event-bus workload, and the gateway env matches the binary (ADR 0004)"
+# cmd/titanops tests render the chart and start the binary logic with the rendered env.
+(cd cmd/titanops && HELM="$(command -v "$helm")" TITANOPS_REQUIRE_HELM=1 go test -count=1 \
+  -run 'TestChart|TestLoadConfigFromChartEnv|TestRunWithChartEnvServesProbes' .)

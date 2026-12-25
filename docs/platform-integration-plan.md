@@ -233,7 +233,7 @@ Correlation Engine:
 
 **Migration path:** If scale or compliance demands it later, swap NATS for Amazon MSK (Kafka) — the event schema (protobuf) and publish/subscribe pattern remain the same. Only the transport layer changes.
 
-**Deployment:** Part of the umbrella Helm chart at `templates/event-bus-deployment.yaml`, toggled via `eventBus.enabled` in values.yaml.
+**Deployment (superseded):** this plan described `templates/event-bus-deployment.yaml` toggled by `eventBus.enabled`. Both are gone: the correlation engine runs inside the platform process and the chart ships no event bus (ADR 0004). Kept as a historical plan.
 
 ### Why This Is the Moat
 
@@ -688,7 +688,7 @@ Each module publishes its own Helm chart to its own GitHub Pages. The umbrella c
 | Just Tlapix | `helm install tlapix mercadoalex/tlapix` |
 | Just Quack | `helm install quack mercadoalex/quack` |
 | Full TitanOps platform | `helm install titanops mercadoalex/titanops --set tlapix.enabled=true --set quack.enabled=true` |
-| Platform + correlation | `helm install titanops mercadoalex/titanops --set correlation.enabled=true` |
+| Platform + correlation | `helm install titanops mercadoalex/titanops` (the correlation engine runs inside the platform process, ADR 0004) |
 
 ### Versioning Strategy
 

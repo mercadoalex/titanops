@@ -94,7 +94,7 @@ PR 4b-1, 4b-2 and 4b-3 changed the file where the code legitimately differs. Eac
 | `DeploymentRiskEntry.time` and `DORAMetrics.updated_at` are plain strings | The stored values are free strings. F2.5 repairs the OllinAI contract |
 | Problem codes `not_implemented` (501) and `uri_too_long` (414) added. New responses `NotImplemented`, `UnsupportedMediaType`, `MethodNotAllowed`, `UriTooLong`, `ServiceUnavailable`, `InternalError` | The code answers with them. `405`, `414`, `500` and `503` are listed once as `x-global-responses` |
 | `501` added to every planned operation, `415` to the POST operations, `400` to the three operations without parameters, `503` to `GET /v1/info` | Unknown query parameters are `400` on every route. `/v1/info` has no data source in the gateway package |
-| `/v1/modules/health` description says it serves the gateway's seeded health store | The kernel health aggregation lives in `cmd/titanops` |
+| `/v1/modules/health` description says the gateway holds no health data and answers `503` until `SetModuleHealthSource` is called (F3.3). `503` added to the operation | `cmd/titanops` backs the source with the kernel. A module that is not running is `unhealthy`, with its lifecycle state in `message`. The `HealthState` enum is unchanged |
 | `/v1/info` description says it answers `503` until `SetInfoProvider` is called | `cmd/titanops` calls it since PR 4b-3, so the real binary serves data. A gateway built without a provider still answers `503` |
 | Pause and resume: a module id that is not in the registry is `404` | The standard says so. The legacy route accepted any id |
 | `reason` in the optional body is validated and not stored | The audit entry has no field for it until F3.7 |

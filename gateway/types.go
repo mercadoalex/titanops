@@ -5,7 +5,7 @@ import "time"
 // ModuleHealth represents the health status of a single TitanOps module.
 type ModuleHealth struct {
 	Module string    `json:"module"`
-	Status string    `json:"status"` // operational, degraded, unavailable
+	Status string    `json:"status"` // operational, degraded, unavailable (mapped from the source state)
 	Since  time.Time `json:"since"`
 }
 

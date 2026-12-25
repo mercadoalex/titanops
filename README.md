@@ -143,7 +143,7 @@ Kernel eBPF → Userspace Decode → Local AI Inference → Decision → Action
 | `cmd/titanops` | Platform entry point — creates kernel, registers modules, starts all | Go | 🟡 Built (correlation not yet fed; exporters and executor are placeholders) |
 | `shared/titanops-platform` | Module/Kernel contract + RuntimeKernel implementation | Go | 🟡 Built |
 | `correlation/` | Cross-module event correlation, confidence scoring, auto-actions | Go, Protobuf | 🟡 Built as a library |
-| `gateway/` | REST API serving decisions, actions, audit trail | Go, net/http | 🟡 Built (no authentication; seeded health) |
+| `gateway/` | REST API serving decisions, actions, audit trail | Go, net/http | 🟡 Built (health from the kernel; see STATUS) |
 | `dashboard/` | Autonomous operations command center | React 18, TypeScript, Vite 5 | 🟡 Built |
 | `shared/titanops-ai` | ONNX inference + pluggable cloud backends (Gemini, Bedrock, Vertex) | Go | ⚪ Planned (placeholder scoring today) |
 | `shared/titanops-k8s` | Common K8s client, secret reading, pod operations | Go | 🟡 Built |
@@ -256,8 +256,7 @@ helm install titanops titanops/titanops \
   --set earthworm.enabled=true \
   --set tlapix.enabled=true \
   --set ebeecontrol.enabled=true \
-  --set quack.enabled=true \
-  --set correlation.enabled=true
+  --set quack.enabled=true
 
 # Or install a single module
 helm install earthworm titanops/earthworm

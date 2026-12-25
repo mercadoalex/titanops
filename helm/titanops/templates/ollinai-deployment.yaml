@@ -2,6 +2,9 @@
 {{- if empty .Values.ollinai.endpoint }}
 {{- fail "ollinai.endpoint is required when ollinai.enabled=true" }}
 {{- end }}
+{{- if empty .Values.ollinai.natsUrl }}
+{{- fail "ollinai.natsUrl is required when ollinai.enabled=true: this chart no longer deploys a NATS broker (ADR 0004), so point it at your own, for example nats://nats.messaging:4222" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -46,7 +49,7 @@ spec:
             - name: TITANOPS_OLLINAI_DORA_POLL_INTERVAL
               value: {{ .Values.ollinai.doraPollInterval | quote }}
             - name: TITANOPS_OLLINAI_NATS_URL
-              value: {{ default (printf "nats://%s-event-bus:%d" (include "titanops.fullname" .) (.Values.eventBus.port | int)) .Values.ollinai.natsUrl | quote }}
+              value: {{ .Values.ollinai.natsUrl | quote }}
             - name: TITANOPS_OLLINAI_BUFFER_CAPACITY
               value: {{ .Values.ollinai.bufferCapacity | quote }}
             - name: TITANOPS_OLLINAI_MAX_PAYLOAD_BYTES

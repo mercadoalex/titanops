@@ -62,51 +62,6 @@ func setupDefaultGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	return gw, mux
 }
 
-func TestHealthEndpoint_ReturnsAllModules(t *testing.T) {
-	_, mux := setupTestGateway(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
-	authAs(req, "viewer-vic")
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d", rec.Code)
-	}
-
-	var modules []ModuleHealth
-	if err := json.NewDecoder(rec.Body).Decode(&modules); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
-	}
-
-	if len(modules) != 4 {
-		t.Fatalf("expected 4 modules, got %d", len(modules))
-	}
-
-	expectedModules := map[string]bool{
-		"earthworm":   false,
-		"tlapix":      false,
-		"ebeecontrol": false,
-		"quack":       false,
-	}
-
-	for _, m := range modules {
-		if _, ok := expectedModules[m.Module]; !ok {
-			t.Errorf("unexpected module: %s", m.Module)
-		}
-		expectedModules[m.Module] = true
-		if m.Status != "operational" {
-			t.Errorf("expected status operational for %s, got %s", m.Module, m.Status)
-		}
-	}
-
-	for name, found := range expectedModules {
-		if !found {
-			t.Errorf("module %s not found in response", name)
-		}
-	}
-}
-
 func TestActionsEndpoint_ReturnsRecentActions(t *testing.T) {
 	gw, mux := setupTestGateway(t)
 

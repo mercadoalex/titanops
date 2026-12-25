@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -44,6 +46,13 @@ type PlatformConfig struct {
 	// DedupWindow is the deduplication window for collapsing duplicate events.
 	// Default: 5s. Set to 0 to disable.
 	DedupWindow time.Duration
+	// ClusterName identifies the cluster in /v1/info and in module configuration.
+	ClusterName string
+	// CorrelationInterval is how often the correlation loop runs Engine.Correlate.
+	CorrelationInterval time.Duration
+	// OTLPEndpoint is accepted (the chart sets it from global.otlpEndpoint) and logged. No
+	// OTLP exporter uses it until F3.5.
+	OTLPEndpoint string
 	// ExportConfig holds the telemetry export backend configuration.
 	ExportConfig export.Config
 }
@@ -56,6 +65,8 @@ func DefaultPlatformConfig() PlatformConfig {
 		CorrelationTimeWindow: 120 * time.Second,
 		ConfidenceThreshold:   80,
 		DedupWindow:           5 * time.Second,
+		ClusterName:           "local-dev",
+		CorrelationInterval:   defaultCorrelationInterval,
 		ExportConfig: export.Config{
 			Prometheus: &export.PrometheusConfig{
 				Enabled: true,
@@ -65,52 +76,142 @@ func DefaultPlatformConfig() PlatformConfig {
 	}
 }
 
-// loadConfig loads platform configuration from environment variables with defaults.
-func loadConfig() PlatformConfig {
+// Environment variables the chart sets (helm/titanops/templates/gateway-deployment.yaml).
+// docs/configuration.md lists every variable, its default and who reads it.
+const (
+	envClusterName        = "TITANOPS_CLUSTER_NAME"
+	envClusterIDLegacy    = "TITANOPS_CLUSTER_ID" // fallback of envClusterName
+	envHTTPAddr           = "TITANOPS_HTTP_ADDR"
+	envGatewayPort        = "TITANOPS_GATEWAY_PORT"
+	envModelDir           = "TITANOPS_MODEL_DIR"
+	envOTLPEndpoint       = "TITANOPS_OTLP_ENDPOINT"
+	envCorrelationWindow  = "TITANOPS_CORRELATION_TIME_WINDOW"
+	envCorrelationConfThr = "TITANOPS_CORRELATION_CONFIDENCE_THRESHOLD"
+	envDedupWindow        = "TITANOPS_DEDUP_WINDOW"
+)
+
+// loadConfig loads platform configuration from the environment with defaults. A value that
+// is set and invalid is an error: the process never starts on a silent default for a setting
+// the operator typed. An empty value means "not set".
+func loadConfig(getenv func(string) string) (PlatformConfig, error) {
 	cfg := DefaultPlatformConfig()
 
-	if addr := os.Getenv("TITANOPS_HTTP_ADDR"); addr != "" {
-		cfg.HTTPAddr = addr
-	}
-	if dir := os.Getenv("TITANOPS_MODEL_DIR"); dir != "" {
-		cfg.ModelDir = dir
-	}
-	if dw := os.Getenv("TITANOPS_DEDUP_WINDOW"); dw != "" {
-		if d, err := time.ParseDuration(dw); err == nil {
-			cfg.DedupWindow = d
-		} else {
-			log.Printf("WARN: invalid TITANOPS_DEDUP_WINDOW %q, using default %s", dw, cfg.DedupWindow)
-		}
+	// The cluster name: TITANOPS_CLUSTER_NAME (the chart), else TITANOPS_CLUSTER_ID.
+	if v := getenv(envClusterName); v != "" {
+		cfg.ClusterName = v
+	} else if v := getenv(envClusterIDLegacy); v != "" {
+		cfg.ClusterName = v
 	}
 
-	return cfg
+	// The listen address: TITANOPS_HTTP_ADDR wins, else TITANOPS_GATEWAY_PORT as ":<port>".
+	if addr := getenv(envHTTPAddr); addr != "" {
+		cfg.HTTPAddr = addr
+	} else if p := getenv(envGatewayPort); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return cfg, fmt.Errorf("%s: must be a port between 1 and 65535", envGatewayPort)
+		}
+		cfg.HTTPAddr = ":" + strconv.Itoa(n)
+	}
+
+	if dir := getenv(envModelDir); dir != "" {
+		cfg.ModelDir = dir
+	}
+	cfg.OTLPEndpoint = getenv(envOTLPEndpoint)
+
+	if dw := getenv(envDedupWindow); dw != "" {
+		d, err := time.ParseDuration(dw)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: not a valid duration", envDedupWindow)
+		}
+		cfg.DedupWindow = d
+	}
+
+	if v := getenv(envCorrelationWindow); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: not a valid duration", envCorrelationWindow)
+		}
+		cfg.CorrelationTimeWindow = d
+	}
+	if v := getenv(envCorrelationConfThr); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: not a valid integer", envCorrelationConfThr)
+		}
+		cfg.ConfidenceThreshold = n
+	}
+	if err := correlation.ValidateConfig(correlation.EngineConfig{
+		TimeWindow:          cfg.CorrelationTimeWindow,
+		ConfidenceThreshold: cfg.ConfidenceThreshold,
+	}); err != nil {
+		return cfg, fmt.Errorf("correlation settings (%s, %s): %w", envCorrelationWindow, envCorrelationConfThr, err)
+	}
+
+	interval, err := parseCorrelationInterval(getenv(envCorrelationInterval))
+	if err != nil {
+		return cfg, err
+	}
+	cfg.CorrelationInterval = interval
+
+	return cfg, nil
 }
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lshortfile)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, nil, runHooks{}); err != nil {
+		stop()
+		log.Fatalf("TitanOps Platform: %v", err)
+	}
+}
+
+// runHooks lets a test observe the process between start-up and readiness, and during
+// shutdown. Production passes the zero value.
+type runHooks struct {
+	// beforeReady runs once the HTTP server is serving and before /readyz turns 200.
+	beforeReady func()
+	// afterNotReady runs when shutdown began and /readyz went back to 503, before anything stops.
+	afterNotReady func()
+}
+
+// run is the whole process: it wires the platform, serves HTTP on ln (or on the configured
+// address when ln is nil) and returns after ctx is cancelled and everything stopped. It reads
+// the process environment because the gateway and the run mode read it too.
+func run(ctx context.Context, ln net.Listener, hooks runHooks) error {
 	log.Println("TitanOps Platform starting...")
 
 	// 0. Resolve run mode (live, mock, dry-run)
-	mode := config.MustCurrentMode()
+	mode, err := config.CurrentMode()
+	if err != nil {
+		return fmt.Errorf("run mode: %w", err)
+	}
 	log.Printf("Run mode: %s", mode)
 	if mode == config.ModeMock {
 		log.Printf("Mock seed: %d", config.MockSeed())
 	}
 
 	// 1. Load configuration
-	cfg := loadConfig()
-	log.Printf("Config: addr=%s, models=%s, window=%s, threshold=%d, dedup=%s",
-		cfg.HTTPAddr, cfg.ModelDir, cfg.CorrelationTimeWindow, cfg.ConfidenceThreshold, cfg.DedupWindow)
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	log.Printf("Config: addr=%s, models=%s, window=%s, threshold=%d, dedup=%s, interval=%s, cluster=%s",
+		cfg.HTTPAddr, cfg.ModelDir, cfg.CorrelationTimeWindow, cfg.ConfidenceThreshold, cfg.DedupWindow, cfg.CorrelationInterval, cfg.ClusterName)
+	if cfg.OTLPEndpoint != "" {
+		log.Printf("%s is set. It is accepted and not used yet: no OTLP exporter exists until F3.5.", envOTLPEndpoint)
+	}
 
 	// 1b. Gateway authentication. Validate before anything starts: the API must never
 	// come up open by accident.
 	gwAuth, err := gateway.OSAuthenticatorFromEnv()
 	if err != nil {
-		log.Fatalf("Gateway authentication: %v", err)
+		return fmt.Errorf("gateway authentication: %w", err)
 	}
 	if gwAuth.IsDisabled() {
 		if err := gateway.AllowDisabledFor(cfg.HTTPAddr); err != nil {
-			log.Fatalf("Gateway authentication: %v", err)
+			return fmt.Errorf("gateway authentication: %w", err)
 		}
 		log.Println("WARNING: gateway authentication is DISABLED. Every request is treated as operator \"anonymous-dev\". Loopback development only.")
 	} else {
@@ -175,20 +276,24 @@ func main() {
 
 	engine, err := correlation.NewEngine(correlationCfg, exporter, actionExecutor)
 	if err != nil {
-		log.Fatalf("Failed to create correlation engine: %v", err)
+		return fmt.Errorf("create correlation engine: %w", err)
 	}
 	log.Printf("Correlation engine initialized (window=%s, threshold=%d)",
 		correlationCfg.TimeWindow, correlationCfg.ConfidenceThreshold)
 
 	// 5. Create platform kernel (module lifecycle manager)
-	clusterID := os.Getenv("TITANOPS_CLUSTER_ID")
-	if clusterID == "" {
-		clusterID = "local-dev"
-	}
+	clusterID := cfg.ClusterName
 	kernel := platform.NewKernel(clusterID)
 
-	// Wire kernel event emitter to the correlation engine exporter.
-	kernel.SetEmitter(&exporterEmitter{exporter: exporter})
+	// Wire the kernel event emitter: module events reach the correlation engine (trust
+	// internal, through the kernel only) and then the exporter. There is no network ingest.
+	kernel.SetEmitter(&enginePipelineEmitter{engine: engine, exporter: exporter})
+
+	// Correlate on a ticker so ingested events can become incidents.
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	defer loopCancel()
+	corrLoop := startCorrelationLoop(loopCtx, engine, cfg.CorrelationInterval)
+	log.Printf("Correlation loop started (interval=%s)", cfg.CorrelationInterval)
 
 	// Wire AI provider if available.
 	if aiProvider != nil {
@@ -220,12 +325,19 @@ func main() {
 		}
 	}
 	log.Println("Platform kernel initialized with module lifecycle management")
+	// Stop running modules on any later start-up error. The normal shutdown calls StopAll
+	// too; a second call finds no running module and does nothing.
+	defer func() {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stopCancel()
+		kernel.StopAll(stopCtx)
+	}()
 
 	// 6. Create API gateway (serves dashboard and exposes platform state)
 	gw := gateway.NewGateway()
 	limits, err := gateway.LimitsFromEnv(os.Getenv)
 	if err != nil {
-		log.Fatalf("gateway rate limits: %v", err)
+		return fmt.Errorf("gateway rate limits: %w", err)
 	}
 	gwAuth.SetLimits(limits)
 	gw.SetAuthenticator(gwAuth)
@@ -252,15 +364,25 @@ func main() {
 			},
 		}
 	})
+	// The incident routes read the correlation engine, not the empty in-memory store.
+	gw.SetIncidentStore(newEngineIncidentStore(engine, events.Options{}))
+	// Module health comes from the kernel: /v1/modules/health, /api/health and
+	// /api/modules/health all read this one source.
+	healthSource := newKernelHealthSource(kernel)
+	gw.SetModuleHealthSource(healthSource)
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux
 	mux := http.NewServeMux()
 	gw.RegisterRoutes(mux)
 
-	// Health check endpoint for Kubernetes readiness/liveness probes. It is the only
-	// unauthenticated route and reveals nothing about the platform.
+	// /healthz is a deprecated alias of GET /livez, kept for one release for probes that
+	// still use it (.github/workflows/integration-nightly.yml and older charts). Same fixed
+	// body, no authentication, nothing about the platform. GET /livez and GET /readyz are
+	// served by the gateway.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Deprecation", "true")
+		w.Header().Set("Link", `</livez>; rel="successor-version"`)
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, "ok")
 	})
@@ -282,15 +404,10 @@ func main() {
 		_ = json.NewEncoder(w).Encode(info)
 	})))
 
-	// Module health endpoint, aggregated from the kernel (viewer role).
-	mux.Handle("/api/modules/health", gw.Protect(gateway.RoleViewer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		health := kernel.HealthCheckAll(r.Context())
-		data, _ := json.Marshal(health)
-		w.Write(data)
-	})))
+	// Legacy module health endpoint (viewer role), the same source as /v1/modules/health.
+	mux.Handle("/api/modules/health", gw.Protect(gateway.RoleViewer, legacyModulesHealthHandler(healthSource)))
 
-	log.Println("Routes registered: /api/health, /api/actions, /api/correlations, /api/overrides (410 Gone unless TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled), /api/audit, /api/explain/, /healthz, /api/info, /api/modules/health")
+	log.Println("Routes registered: /api/health, /api/actions, /api/correlations, /api/overrides (410 Gone unless TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled), /api/audit, /api/explain/, /livez, /readyz, /healthz (deprecated alias of /livez), /api/info, /api/modules/health")
 
 	// 8. Start HTTP server with graceful shutdown
 	server := &http.Server{
@@ -305,29 +422,33 @@ func main() {
 
 	tlsCfg, err := gateway.OSTLSConfigFromEnv()
 	if err != nil {
-		log.Fatalf("gateway TLS: %v", err)
+		return fmt.Errorf("gateway TLS: %w", err)
 	}
 	server.TLSConfig = tlsCfg
 	if w := gateway.PlainHTTPWarning(cfg.HTTPAddr, tlsCfg != nil, os.Getenv); w != "" {
 		log.Printf("WARN: %s", w)
 	}
 
-	// Channel to signal shutdown
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
+	if ln == nil {
+		ln, err = net.Listen("tcp", cfg.HTTPAddr)
+		if err != nil {
+			return fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
+		}
+	}
 
-	// Start server in background
+	// Start the server in the background. A serve error ends the process.
+	serveErr := make(chan error, 1)
 	go func() {
 		var err error
 		if tlsCfg != nil {
-			log.Printf("HTTPS server listening on %s (min TLS %#x)", cfg.HTTPAddr, tlsCfg.MinVersion)
-			err = server.ListenAndServeTLS("", "") // certificates are in TLSConfig
+			log.Printf("HTTPS server listening on %s (min TLS %#x)", ln.Addr(), tlsCfg.MinVersion)
+			err = server.ServeTLS(ln, "", "") // certificates are in TLSConfig
 		} else {
-			log.Printf("HTTP server listening on %s", cfg.HTTPAddr)
-			err = server.ListenAndServe()
+			log.Printf("HTTP server listening on %s", ln.Addr())
+			err = server.Serve(ln)
 		}
 		if err != nil && err != http.ErrServerClosed {
-			log.Fatalf("HTTP server error: %v", err)
+			serveErr <- fmt.Errorf("HTTP server: %w", err)
 		}
 	}()
 
@@ -339,27 +460,46 @@ func main() {
 	log.Println("  Module lifecycle: Start/Stop/HealthCheck via platform.Module")
 	log.Println("======================================")
 
-	// Wait for shutdown signal
-	sig := <-shutdown
-	log.Printf("Shutdown signal received: %v", sig)
+	// Ready: configuration loaded, authenticator set, engine created, modules started,
+	// incident store and module health wired, correlation loop running, server serving.
+	if hooks.beforeReady != nil {
+		hooks.beforeReady()
+	}
+	gw.SetReady(true)
+	log.Println("Platform ready (GET /readyz answers 200)")
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Printf("Shutdown requested: %v", context.Cause(ctx))
+	case runErr = <-serveErr:
+	}
+
+	// Not ready first, so the load balancer stops sending traffic while things stop.
+	gw.SetReady(false)
+	if hooks.afterNotReady != nil {
+		hooks.afterNotReady()
+	}
 
 	// Graceful shutdown with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	// Stop modules first (they may need to flush events).
-	kernel.StopAll(ctx)
+	kernel.StopAll(shutCtx)
 
-	if err := server.Shutdown(ctx); err != nil {
-		log.Fatalf("Server shutdown failed: %v", err)
+	// Stop the correlation loop and wait for it before exit.
+	loopCancel()
+	corrLoop.wait()
+
+	if err := server.Shutdown(shutCtx); err != nil {
+		return fmt.Errorf("server shutdown: %w", err)
 	}
 
 	log.Println("TitanOps Platform stopped")
-
-	// Suppress unused variable warnings for components used in integration
-	_ = engine
 	_ = aiProvider
 	_ = exporter
+	return runErr
 }
 
 // errActionsNotImplemented is reported for every auto-action until a real executor exists.
@@ -430,22 +570,6 @@ type noOpBackend struct{ name string }
 func (b *noOpBackend) Name() string                                 { return b.name }
 func (b *noOpBackend) Send(_ context.Context, _ events.Event) error { return nil }
 func (b *noOpBackend) IsEnabled() bool                              { return true }
-
-// exporterEmitter bridges the platform kernel's EventEmitter interface to the
-// existing export.Exporter, routing module events through the standard pipeline.
-type exporterEmitter struct {
-	exporter export.Exporter
-}
-
-func (e *exporterEmitter) Emit(ctx context.Context, event events.Event) error {
-	results := e.exporter.Export(ctx, event)
-	for _, r := range results {
-		if !r.Success {
-			return r.Error
-		}
-	}
-	return nil
-}
 
 // dryRunExecutor logs actions without executing them. Used in dry-run mode.
 type dryRunExecutor struct{}
