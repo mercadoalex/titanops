@@ -32,6 +32,7 @@ Start here. Each document has one job.
 | [strategy-positioning.md](strategy-positioning.md) | Market, differentiation, wedges (Spanish) |
 | [proposals/ai-workloads-module.md](proposals/ai-workloads-module.md) | Proposal for an AI workloads module (Spanish) |
 | [portfolio-review-2026-12.md](portfolio-review-2026-12.md) | The original portfolio review |
+| [reviews/README.md](reviews/README.md) | Index of independent semantic reviews of pull requests, with verdicts and finding status |
 
 ## Operating the pieces
 
