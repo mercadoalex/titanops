@@ -187,8 +187,19 @@ func main() {
 	}
 	kernel := platform.NewKernel(clusterID)
 
-	// Wire kernel event emitter to the correlation engine exporter.
-	kernel.SetEmitter(&exporterEmitter{exporter: exporter})
+	// Wire the kernel event emitter: module events reach the correlation engine (trust
+	// internal, through the kernel only) and then the exporter. There is no network ingest.
+	kernel.SetEmitter(&enginePipelineEmitter{engine: engine, exporter: exporter})
+
+	// Correlate on a ticker so ingested events can become incidents.
+	corrInterval, err := correlationIntervalFromEnv()
+	if err != nil {
+		log.Fatalf("Correlation interval: %v", err)
+	}
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	defer loopCancel()
+	corrLoop := startCorrelationLoop(loopCtx, engine, corrInterval)
+	log.Printf("Correlation loop started (interval=%s)", corrInterval)
 
 	// Wire AI provider if available.
 	if aiProvider != nil {
@@ -350,6 +361,10 @@ func main() {
 	// Stop modules first (they may need to flush events).
 	kernel.StopAll(ctx)
 
+	// Stop the correlation loop and wait for it before exit.
+	loopCancel()
+	corrLoop.wait()
+
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatalf("Server shutdown failed: %v", err)
 	}
@@ -357,7 +372,6 @@ func main() {
 	log.Println("TitanOps Platform stopped")
 
 	// Suppress unused variable warnings for components used in integration
-	_ = engine
 	_ = aiProvider
 	_ = exporter
 }
@@ -430,22 +444,6 @@ type noOpBackend struct{ name string }
 func (b *noOpBackend) Name() string                                 { return b.name }
 func (b *noOpBackend) Send(_ context.Context, _ events.Event) error { return nil }
 func (b *noOpBackend) IsEnabled() bool                              { return true }
-
-// exporterEmitter bridges the platform kernel's EventEmitter interface to the
-// existing export.Exporter, routing module events through the standard pipeline.
-type exporterEmitter struct {
-	exporter export.Exporter
-}
-
-func (e *exporterEmitter) Emit(ctx context.Context, event events.Event) error {
-	results := e.exporter.Export(ctx, event)
-	for _, r := range results {
-		if !r.Success {
-			return r.Error
-		}
-	}
-	return nil
-}
 
 // dryRunExecutor logs actions without executing them. Used in dry-run mode.
 type dryRunExecutor struct{}

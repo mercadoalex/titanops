@@ -111,7 +111,7 @@ Objetivo: un evento entra por una punta y sale por la otra, sin partes simuladas
 
 | Id | Tarea | Aceptación | Tamaño |
 |---|---|---|---|
-| F3.1 | El emisor del kernel alimenta `engine.Ingest` | Un evento de módulo produce un incidente | S |
+| F3.1 | El emisor del kernel alimenta `engine.Ingest`. **Hecho (🟡, rama `feat/f3-1-kernel-to-engine`, sin push, sin ejecutar en un clúster):** `cmd/titanops` usa un emisor que llama a `engine.Ingest` (confianza `internal`, solo por el kernel) y luego exporta; `Correlate` corre cada `TITANOPS_CORRELATION_INTERVAL` (5 s por defecto, mínimo 1 s); `Correlate` ya no duplica incidentes y el motor acota incidentes (10000) y eventos de la ventana (50000). Prueba de integración kernel, motor, incidente con dos módulos falsos. ⚪ Ningún módulo real emite todavía (los módulos del repo registrados no emiten en `Start`; los repos hermanos usan el emisor F2.3, apagado por defecto). Un incidente necesita eventos de 2 o más módulos distintos con el mismo nodo, pod y namespace. No hay endpoint de ingesta de red | Un evento de módulo produce un incidente | S |
 | F3.2 | El gateway lee de un puerto de almacenamiento que implementa el motor (se acaban los stores vacíos y las "salud" inventadas) | `/v1/incidents` muestra el incidente de F3.1 | M |
 | F3.3 | Salud real de módulos desde el kernel | `/v1/modules/health` refleja un módulo detenido | S |
 | F3.4 | `/readyz`, variables de entorno que coinciden con el chart, y se eliminan los Deployments de correlación y NATS (ADR 0004) | `helm template` + arranque del binario con esos valores pasa los probes | S |
