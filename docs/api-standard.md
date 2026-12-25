@@ -4,7 +4,7 @@ Status: **provisional**. Written for F2.4a ([f2-contract-plan](f2-contract-plan.
 provisional, so F2.4b implements them as written. They are **not Decided**: decisions A14 to A16 read "Proposed (provisional, owner accepted as
 provisional 2026-12-10)" in [decisions.md](decisions.md). The machine-readable
 description is [api/openapi/titanops-v1.yaml](../api/openapi/titanops-v1.yaml). The gateway implements the standard in F2.4b and
-the dashboard gets a generated TypeScript client in F2.4c.
+the dashboard uses a generated TypeScript client since F2.4c (🟡 built, not run in a browser).
 
 Labels (same legend as [STATUS.md](STATUS.md)): 🟢 measured, 🟡 built (code and tests exist), ⚪ planned. Each rule also carries a
 decision state: **Decided** (the owner chose it, with the source), **Agreed in principle** (direction chosen, details open) or
@@ -55,7 +55,7 @@ headers ([section 10](#10-rate-limiting)), the configuration-time separation-of-
 over the spec's `x-required-scopes` with mutation tests of the guard, and `GET /v1/info` data from `cmd/titanops` (`SetInfoProvider`).
 
 **Not built (⚪):** OIDC, scopes carried by a token, the events store, actions and approvals (F4), ingest (F3), single-resource `GET` for incidents and actions,
-a working `/livez` and `/readyz` (both answer `501`), the generated TypeScript client (F2.4c), the OllinAI contract repair (F2.5), a durable audit trail
+a working `/livez` and `/readyz` (both answer `501`), the OllinAI contract repair (F2.5), a durable audit trail
 (F3.6, F3.7), and the audit fields `id`, `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash`, `hash`.
 `/v1/modules/health` serves the gateway's seeded health store, not the kernel (the kernel aggregation lives in `cmd/titanops`).
 In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
@@ -83,7 +83,7 @@ not cover the agent-to-core channel (gRPC with mTLS, F3.8) or module-local endpo
 | Open vs closed enums | Response enums that may grow are marked `x-open-enum: true` in the OpenAPI file. Clients treat unknown values as "other". Request enums are always closed | Proposed |
 | Deprecation signals | A deprecated route or field answers with `Deprecation: true` and `Sunset: <HTTP date>` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)), and a `Link: <url>; rel="successor-version"`. OpenAPI marks it `deprecated: true` | Proposed |
 | Minimum notice | A deprecated route stays for at least **one tagged release** and at least **90 days** after the release that announces it. Pre-1.0 (`VERSIONING.md` stays on `v0.x`) the 90 days may be shortened by an explicit note in the release notes | Proposed. The numbers are starting values |
-| Legacy `/api/*` | Kept for one release after `/v1` ships, then removed ([f2-contract-plan](f2-contract-plan.md) 4b). It carries the deprecation headers from the first `/v1` release. 4b-1 sets `Deprecation: true`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and `Link: <successor>; rel="successor-version"` on every legacy route. The date is about 6.5 months after 2026-12-10: it meets the 90 day minimum and leaves one tagged release and the dashboard switch (F2.4c) in between. Bodies and plain text errors of the legacy routes are unchanged | Decided in the plan. 🟡 headers built, removal ⚪ |
+| Legacy `/api/*` | Kept for one release after `/v1` ships, then removed ([f2-contract-plan](f2-contract-plan.md) 4b). It carries the deprecation headers from the first `/v1` release. 4b-1 sets `Deprecation: true`, `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` and `Link: <successor>; rel="successor-version"` on every legacy route. The date is about 6.5 months after 2026-12-10: it meets the 90 day minimum and leaves one tagged release and the dashboard switch (F2.4c, done) in between. Bodies and plain text errors of the legacy routes are unchanged | Decided in the plan. 🟡 headers built, removal ⚪ |
 | OpenAPI is the source | The file is edited first. The Go handlers and the TypeScript client follow it. A conformance test in the gateway module (`openapi_conformance_test.go`, run by `go test` in CI build-and-test) checks that the gateway matches the file | Agreed in principle. 🟡 test built (4b-1), client ⚪ |
 
 Unauthenticated operational routes (`/livez`, `/readyz`) are **not versioned**. They are for probes and their body is fixed.
@@ -400,20 +400,25 @@ for one release after `/v1` ships.
 | `/api/actions?limit&since` | GET | viewer | `GET /v1/actions?time_after=...` | `actions:read` | `limit` becomes `page_size` with a maximum. `since` becomes `time_after`. Paginated |
 | `/api/explain/{actionID}` | GET | viewer | `GET /v1/actions/{action_id}/explanation` | `actions:read` | Same fields (`action_id`, `module`, `confidence`, `reasoning`, `outcome`, `timestamp`). Today `reasoning` is returned as an object |
 | `/api/audit?since&module&action_type` | GET | viewer | `GET /v1/audit-entries?time_after&module&action_type` | `audit:read` | Paginated. Entries gain `id` (UUID v7), `request_id`, `identity`. See [audit fields](#15-audit-fields) |
-| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required, `409` if the action is not pending. The legacy route needs neither (see below). No body, or an optional `reason` |
-| `/api/overrides` `{operation:"reject"}` | POST | operator | `POST /v1/actions/{action_id}/reject` | `actions:reject` | Same. Optional `reason` |
-| `/api/overrides` `{operation:"pause"}` | POST | operator | `POST /v1/modules/{module_id}/pause` | `modules:pause` | Same. `operator_id` field removed from the body. The identity is the token |
-| `/api/overrides` `{operation:"resume"}` | POST | operator | `POST /v1/modules/{module_id}/resume` | `modules:resume` | Same |
+| `/api/overrides` `{operation:"approve"}` | POST | operator | `POST /v1/actions/{action_id}/approve` | `actions:approve` | `Idempotency-Key` required, `If-Match` required, `409` if the action is not pending. The legacy route answers `410 Gone` since F2.4c (see below). No body, or an optional `reason` |
+| `/api/overrides` `{operation:"reject"}` | POST | operator | `POST /v1/actions/{action_id}/reject` | `actions:reject` | Same. Optional `reason`. The legacy route answers `410 Gone` |
+| `/api/overrides` `{operation:"pause"}` | POST | operator | `POST /v1/modules/{module_id}/pause` | `modules:pause` | Same. `operator_id` field removed from the body. The identity is the token. The legacy route answers `410 Gone` |
+| `/api/overrides` `{operation:"resume"}` | POST | operator | `POST /v1/modules/{module_id}/resume` | `modules:resume` | Same. The legacy route answers `410 Gone` |
 | `/api/ollinai` | GET | viewer | `GET /v1/integrations/ollinai` | `integrations:read` | Same data. The OllinAI contract itself is repaired in F2.5, so this route's shape may change again |
 | (none) | GET | viewer | `GET /v1/events`, `/v1/events/{event_id}` | `events:read` | ⚪ Planned, no store |
 | (none) | POST | operator or agent | `POST /v1/actions` | `actions:propose` | ⚪ Planned (F4) |
 | (none) | POST | operator | `POST /v1/actions/{action_id}/undo` | `actions:undo` | ⚪ Planned (F4) |
 
-**Legacy `/api/overrides` has no `If-Match` until F2.4c (🟡).** The dashboard (`dashboard/src/api/client.ts`, `postOverride`) sends neither `If-Match` nor
-`Idempotency-Key`, so the legacy route cannot require them without breaking it, and the dashboard cannot use `/v1` before F2.4c. Until then the legacy route
-approves and rejects through the same locked, state-checked store path as `/v1`: it cannot overwrite a decided action (plain-text `409`) and it cannot race a `/v1`
-decision. What it cannot do is prove that the operator saw the current state. Its audit entries carry the reasoning `operator override (legacy /api/overrides, no
-If-Match)`, so these decisions can be told apart. Pause and resume are unchanged. The route is removed at the sunset date, 2027-06-30.
+**Legacy `/api/overrides` answers `410 Gone` since F2.4c (🟡 built, unit tested, in memory).** It was the one decision path without `If-Match` and
+`Idempotency-Key`. Now the route answers every method with `application/problem+json` (code `gone`) that names the four `/v1` routes, and it keeps the
+`Deprecation`, `Sunset` and `Link` headers. It runs after authentication (an unauthenticated caller still gets `401`, a viewer `403`), reads no body, calls no store
+and writes no audit entry, so a decision can only come from the `/v1` routes with their guards. For a version skew with an older dashboard build or a rollback,
+setting `TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled` (the exact value; any other value keeps `410`) re-enables the old handler. The gateway logs a warning at startup when it is on. That handler has no
+`If-Match`: it approves and rejects through the same locked, state-checked store path as `/v1`, and its audit entries carry the reasoning `operator override (legacy
+/api/overrides, no If-Match)`. Leave the flag unset.
+
+**Decision: the read-only legacy `GET` aliases stay until 2027-06-30.** The dashboard no longer calls them, but `integration-nightly.yml`, the Helm `NOTES.txt` and
+unknown external readers do, and a read cannot overwrite a decision. They keep their `Deprecation`, `Sunset` and `Link` headers.
 
 Other changes that apply to every migrated route:
 
@@ -424,7 +429,7 @@ Other changes that apply to every migrated route:
 - Unknown query parameters are `400`. `page_size` and `cursor` work since 4b-2 on the three collections. The list filters in the OpenAPI file work (`sort`, `time_after`, `detected_after`, `module`, `outcome`, `min_confidence`, `action_type`). Defaults are `-time` and `-detected_at`, newest first (the legacy `actions` route returned oldest first).
 - Bare arrays become `{ "items": [...] }`.
 - A `/api` request after the cut-over gets `404`.
-- The dashboard (`dashboard/`) calls `/api/*` today and keeps doing so until F2.4c. The generated client switches it in one change.
+- Since F2.4c the dashboard (`dashboard/`) calls `/v1` only, through the generated client (`dashboard/src/api/generated/titanops-v1.ts`, built from the OpenAPI file by `scripts/gen-dashboard-client.sh`). 🟡 Built, unit and jsdom tested, not run in a browser or against a cluster.
 
 ## 14. Actions, approval and undo
 

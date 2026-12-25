@@ -45,7 +45,15 @@ func authAs(req *http.Request, id string) {
 	req.Header.Set("Authorization", "Bearer tok-"+id)
 }
 
+// setupTestGateway builds a gateway with the rollback flag on, so the tests of the legacy
+// override handler keep running. setupDefaultGateway builds the shipped default (410).
 func setupTestGateway(t *testing.T) (*Gateway, *http.ServeMux) {
+	t.Helper()
+	t.Setenv(EnvLegacyOverrides, "enabled")
+	return setupDefaultGateway(t)
+}
+
+func setupDefaultGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	t.Helper()
 	gw := NewGateway()
 	gw.SetAuthenticator(testAuthenticator(t))

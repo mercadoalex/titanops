@@ -85,7 +85,7 @@ func TestTransitionStoreStateMachine(t *testing.T) {
 func TestDecisionOnNonPendingActionIs409OnBothRoutes(t *testing.T) {
 	for _, from := range terminalOutcomes {
 		for _, op := range []string{"approve", "reject"} {
-			gw, mux := seededGateway(t)
+			gw, mux := legacySeededGateway(t)
 			gw.actions.setOutcomeForTest("act-1", from)
 			before, _ := gw.actions.Get(context.Background(), "act-1")
 			auditBefore := len(gw.audit.All(context.Background()))
@@ -116,7 +116,7 @@ func TestDecisionOnNonPendingActionIs409OnBothRoutes(t *testing.T) {
 func TestPendingTransitions(t *testing.T) {
 	for _, tc := range []struct{ op, want string }{{"approve", "success"}, {"reject", "rejected"}} {
 		for _, route := range []string{"v1", "legacy"} {
-			gw, mux := seededGateway(t)
+			gw, mux := legacySeededGateway(t)
 			var code int
 			if route == "v1" {
 				h := http.Header{}
@@ -141,7 +141,7 @@ func TestPendingTransitions(t *testing.T) {
 }
 
 func TestRejectWithoutIfMatchCannotOverwriteApproved(t *testing.T) {
-	gw, mux := seededGateway(t)
+	gw, mux := legacySeededGateway(t)
 	if rec := send(mux, "POST", "/v1/actions/act-1/approve", "operator-bob", "", http.Header{"If-Match": {currentETag(mux, "act-1")}}); rec.Code != 200 {
 		t.Fatalf("approve: %d", rec.Code)
 	}
@@ -154,7 +154,7 @@ func TestRejectWithoutIfMatchCannotOverwriteApproved(t *testing.T) {
 }
 
 func TestLegacyDashboardFlowStillWorksAndIsMarked(t *testing.T) {
-	gw, mux := seededGateway(t)
+	gw, mux := legacySeededGateway(t)
 	rec := legacyDecision(mux, "operator-bob", "approve", "act-1")
 	if rec.Code != 200 {
 		t.Fatalf("legacy approve without If-Match: %d", rec.Code)
@@ -164,7 +164,7 @@ func TestLegacyDashboardFlowStillWorksAndIsMarked(t *testing.T) {
 		t.Errorf("audit: %+v", es)
 	}
 	// The v1 path keeps the plain reasoning.
-	gw2, mux2 := seededGateway(t)
+	gw2, mux2 := legacySeededGateway(t)
 	send(mux2, "POST", "/v1/actions/act-1/approve", "operator-bob", "", http.Header{"If-Match": {currentETag(mux2, "act-1")}})
 	if es := overrideEntries(gw2, "approve"); len(es) != 1 || es[0].Reasoning != "operator override" {
 		t.Errorf("v1 audit: %+v", es)
@@ -173,7 +173,7 @@ func TestLegacyDashboardFlowStillWorksAndIsMarked(t *testing.T) {
 
 // raceGateway returns a gateway with n pending actions p-0..p-(n-1).
 func raceGateway(t *testing.T, n int) (*Gateway, http.Handler) {
-	gw, mux := seededGateway(t)
+	gw, mux := legacySeededGateway(t)
 	for i := 0; i < n; i++ {
 		gw.actions.Add(context.Background(), AutonomousAction{ID: fmt.Sprintf("p-%d", i), Module: "earthworm", Outcome: "pending"})
 	}
@@ -261,7 +261,7 @@ func TestConcurrentDecisionsOnManyActions(t *testing.T) {
 
 // With the pending check off, a reject overwrites an approved action. The state check is what stops it.
 func TestStateCheckMutation(t *testing.T) {
-	gw, mux := seededGateway(t)
+	gw, mux := legacySeededGateway(t)
 	gw.actions.skipStateCheck = true
 	send(mux, "POST", "/v1/actions/act-1/approve", "operator-bob", "", http.Header{"If-Match": {currentETag(mux, "act-1")}})
 	rec := send(mux, "POST", "/v1/actions/act-1/reject", "operator-alice", "", nil)
@@ -293,7 +293,7 @@ func TestSharedLockMutation(t *testing.T) {
 }
 
 func sameETagRace(t *testing.T, skipLock bool) map[int]int {
-	gw, mux := seededGateway(t)
+	gw, mux := legacySeededGateway(t)
 	gw.overrides.skipLock = skipLock
 	slowPrecheck(gw)
 	etag := currentETag(mux, "act-1")
@@ -430,7 +430,7 @@ func TestGatewayReportsWhyTheCursorKeyWasRefused(t *testing.T) {
 		t.Error("strong key refused")
 	}
 	// A weak key keeps the paginated routes fail-closed (503).
-	gw2, mux := seededGateway(t)
+	gw2, mux := legacySeededGateway(t)
 	gw2.SetCursorKey([]byte(strings.Repeat("changeme", 4)))
 	if rec := send(mux, "GET", "/v1/actions", "viewer-vic", "", nil); rec.Code != 503 {
 		t.Errorf("weak key: %d, want 503", rec.Code)

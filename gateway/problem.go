@@ -33,9 +33,11 @@ const (
 	CodeIdempotencyKeyReuse   = "idempotency_key_reuse"
 	CodePreconditionFailed    = "precondition_failed"
 	CodePreconditionRequired  = "precondition_required"
-	problemTypePrefix         = "urn:titanops:problem:"
-	problemContentType        = "application/problem+json"
-	requestIDHeader           = "X-Request-Id"
+	// Added in F2.4c.
+	CodeGone           = "gone"
+	problemTypePrefix  = "urn:titanops:problem:"
+	problemContentType = "application/problem+json"
+	requestIDHeader    = "X-Request-Id"
 )
 
 // problemTitles holds the fixed English title of each code. Clients match on code, not title.
@@ -63,6 +65,7 @@ var problemTitles = map[string]string{
 	CodeIdempotencyKeyReuse:   "Idempotency key reuse",
 	CodePreconditionFailed:    "Precondition failed",
 	CodePreconditionRequired:  "Precondition required",
+	CodeGone:                  "Gone",
 }
 
 // FieldError is one entry of Problem.Errors.

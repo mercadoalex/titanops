@@ -22,7 +22,9 @@ type Gateway struct {
 	cursors      *cursorCodec
 	cursorKeyErr error // why cursors is nil
 	idem         *idempotencyStore
-	patterns     []string
+	// legacyOverrides re-enables the legacy POST /api/overrides handler (rollback only).
+	legacyOverrides bool
+	patterns        []string
 }
 
 // NewGateway creates a new Gateway with initialized stores.
@@ -37,16 +39,17 @@ func NewGateway() *Gateway {
 	cursorKey := []byte(os.Getenv(EnvCursorKey))
 
 	return &Gateway{
-		health:       health,
-		actions:      actions,
-		audit:        audit,
-		overrides:    overrides,
-		correlations: correlations,
-		ollinai:      ollinai,
-		behindTLS:    os.Getenv(EnvBehindTLSProxy) == "true",
-		cursors:      newCursorCodec(cursorKey),
-		cursorKeyErr: ValidateCursorKey(cursorKey),
-		idem:         newIdempotencyStore(idempotencyMaxEntries, idempotencyTTL),
+		health:          health,
+		actions:         actions,
+		audit:           audit,
+		overrides:       overrides,
+		correlations:    correlations,
+		ollinai:         ollinai,
+		behindTLS:       os.Getenv(EnvBehindTLSProxy) == "true",
+		cursors:         newCursorCodec(cursorKey),
+		cursorKeyErr:    ValidateCursorKey(cursorKey),
+		idem:            newIdempotencyStore(idempotencyMaxEntries, idempotencyTTL),
+		legacyOverrides: os.Getenv(EnvLegacyOverrides) == "enabled",
 	}
 }
 
@@ -76,18 +79,23 @@ func (g *Gateway) Patterns() []string { return append([]string(nil), g.patterns.
 // /v1 routes are authorized per scope (docs/gateway-auth.md maps roles to scopes) and
 // answer with application/problem+json. Planned routes answer 501. A /v1 path that is
 // not in the table answers 404. The legacy routes keep their roles, bodies and plain
-// text errors, and add Deprecation, Sunset and Link headers.
+// text errors, and add Deprecation, Sunset and Link headers. The exception is POST /api/overrides,
+// which answers 410 Gone as problem+json after the role check (unless the rollback flag is set).
 func (g *Gateway) RegisterRoutes(mux *http.ServeMux) {
 	for _, gr := range v1Groups() {
 		g.handle(mux, gr.Path, gr.chain(g))
 	}
 	g.handle(mux, "/v1/", g.v1NotFound())
 
+	overridesHandler := g.handleLegacyOverridesGone
+	if g.legacyOverrides {
+		overridesHandler = g.handleOverrides
+	}
 	legacy := map[string]http.HandlerFunc{
 		"/api/health":       g.handleHealth,
 		"/api/actions":      g.handleActions,
 		"/api/correlations": g.handleCorrelations,
-		"/api/overrides":    g.handleOverrides,
+		"/api/overrides":    overridesHandler,
 		"/api/audit":        g.handleAudit,
 		"/api/explain/":     g.handleExplain,
 		"/api/ollinai":      g.handleOllinAI,
@@ -96,6 +104,9 @@ func (g *Gateway) RegisterRoutes(mux *http.ServeMux) {
 		g.handle(mux, lr.Path, g.legacyBase(lr.Successor, g.Protect(lr.Min, legacy[lr.Path])))
 	}
 }
+
+// LegacyOverridesEnabled reports whether the rollback flag EnvLegacyOverrides is on.
+func (g *Gateway) LegacyOverridesEnabled() bool { return g.legacyOverrides }
 
 // Health returns the health store for direct access (e.g., from other services).
 func (g *Gateway) Health() *HealthStore {

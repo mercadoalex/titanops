@@ -272,6 +272,7 @@ func TestAllowDisabledForLoopbackOnly(t *testing.T) {
 }
 
 func TestDisabledAuthenticatorActsAsNamedDevOperator(t *testing.T) {
+	t.Setenv(EnvLegacyOverrides, "enabled")
 	gw := NewGateway()
 	gw.SetAuthenticator(DisabledAuthenticator())
 	mux := http.NewServeMux()

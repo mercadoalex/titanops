@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"net/http"
 	"sync"
 )
 
@@ -125,4 +126,19 @@ func (s *OverrideStore) PausedBy(_ context.Context, moduleID string) (string, bo
 	defer s.mu.RUnlock()
 	by, paused := s.pausedModules[moduleID]
 	return by, paused
+}
+
+// EnvLegacyOverrides names the environment variable that re-enables the legacy
+// POST /api/overrides handler. Only the exact value "enabled" does. It exists for the
+// version skew of an older dashboard build and for rollback. The legacy handler has no
+// If-Match guard, so leave it unset.
+const EnvLegacyOverrides = "TITANOPS_GATEWAY_LEGACY_OVERRIDES"
+
+// handleLegacyOverridesGone answers every method on /api/overrides with 410 Gone. It runs
+// after authentication, reads no body and touches no store, so nothing is decided and
+// nothing is audited through the path that had no If-Match.
+func (g *Gateway) handleLegacyOverridesGone(w http.ResponseWriter, r *http.Request) {
+	writeProblem(w, r, http.StatusGone, CodeGone,
+		"POST /api/overrides was removed in F2.4c. Use POST /v1/actions/{action_id}/approve or /reject, "+
+			"or POST /v1/modules/{module_id}/pause or /resume.")
 }
