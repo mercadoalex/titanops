@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -68,9 +69,15 @@ func (g *Gateway) handleCorrelations(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	incidents := g.correlations.Since(r.Context(), time.Now().Add(-window))
-	if incidents == nil {
-		incidents = []CorrelatedIncident{}
+	page, err := g.incidents.ListIncidents(r.Context(), IncidentQuery{After: time.Now().Add(-window), Sort: SortDetectedAtAsc})
+	if err != nil {
+		log.Printf("gateway: list incidents failed: %v", err)
+		http.Error(w, "incident store unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	incidents := make([]CorrelatedIncident, 0, len(page.Items))
+	for _, rec := range page.Items {
+		incidents = append(incidents, FromIncident(rec.Incident, rec.Extra))
 	}
 	writeJSON(w, http.StatusOK, incidents)
 }

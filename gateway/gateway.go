@@ -15,6 +15,9 @@ type Gateway struct {
 	audit        *AuditStore
 	overrides    *OverrideStore
 	correlations *CorrelationStore
+	// incidents is what /v1/incidents and /api/correlations read. It is the in-memory
+	// correlations store until SetIncidentStore replaces it.
+	incidents    IncidentStore
 	ollinai      *OllinAIStore
 	auth         *Authenticator
 	info         func(context.Context) PlatformInfo
@@ -44,6 +47,7 @@ func NewGateway() *Gateway {
 		audit:           audit,
 		overrides:       overrides,
 		correlations:    correlations,
+		incidents:       correlations,
 		ollinai:         ollinai,
 		behindTLS:       os.Getenv(EnvBehindTLSProxy) == "true",
 		cursors:         newCursorCodec(cursorKey),
@@ -56,6 +60,14 @@ func NewGateway() *Gateway {
 // SetAuthenticator sets the authenticator that protects every route. Call it before
 // RegisterRoutes. Until it is set, every route fails closed with 503.
 func (g *Gateway) SetAuthenticator(a *Authenticator) { g.auth = a }
+
+// SetIncidentStore sets the store the incident routes read. Call it before RegisterRoutes.
+// A nil store is ignored. The in-memory Correlations() store stays available for tests.
+func (g *Gateway) SetIncidentStore(s IncidentStore) {
+	if s != nil {
+		g.incidents = s
+	}
+}
 
 // Protect wraps a handler so it requires at least the given role. Use it for routes
 // registered outside RegisterRoutes so they follow the same authentication rules.

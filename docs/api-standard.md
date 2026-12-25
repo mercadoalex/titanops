@@ -381,7 +381,7 @@ An incident is the correlation engine's output: a group of related events across
 | `detected_at`, `action_taken`, `action_outcome` | Same |
 | (none) | `event_ids`: UUIDs of the events that formed it. Added with F3.2, ⚪ |
 
-The route is `GET /v1/incidents` (🟡 data exists today as `/api/correlations`, in memory and seeded; nothing feeds the engine yet, see
+The route is `GET /v1/incidents` (🟡 served from the correlation engine through the `IncidentStore` port since F3.2; no real module emits yet, see
 [STATUS](STATUS.md)). The rename from "correlations" to "incidents" is Proposed.
 
 ## 13. Compatibility with today's routes

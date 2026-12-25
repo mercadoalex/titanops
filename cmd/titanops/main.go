@@ -263,6 +263,8 @@ func main() {
 			},
 		}
 	})
+	// The incident routes read the correlation engine, not the empty in-memory store.
+	gw.SetIncidentStore(newEngineIncidentStore(engine, events.Options{}))
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux

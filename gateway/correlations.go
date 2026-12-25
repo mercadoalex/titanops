@@ -59,3 +59,19 @@ func (s *CorrelationStore) Since(_ context.Context, since time.Time) []Correlate
 	}
 	return result
 }
+
+// ListIncidents implements IncidentStore over the in-memory list.
+func (s *CorrelationStore) ListIncidents(ctx context.Context, q IncidentQuery) (IncidentPage, error) {
+	if err := ctx.Err(); err != nil {
+		return IncidentPage{}, err
+	}
+	s.mu.RLock()
+	all := make([]IncidentRecord, len(s.incidents))
+	for i, st := range s.incidents {
+		all[i] = IncidentRecord{Incident: st.incident, Extra: st.extra}
+	}
+	s.mu.RUnlock()
+	return IncidentPage{Items: ApplyIncidentQuery(all, q)}, nil
+}
+
+var _ IncidentStore = (*CorrelationStore)(nil)

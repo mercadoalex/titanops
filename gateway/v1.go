@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"mime"
 	"net/http"
@@ -599,17 +600,25 @@ func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := []v1Incident{}
-	for _, in := range g.correlations.Since(r.Context(), time.Time{}) {
-		if hasAfter && !in.DetectedAt.After(after) {
-			continue
-		}
-		if hasMin && in.Confidence < minConf {
-			continue
-		}
-		if len(mods) > 0 && !anyShared(mods, in.Modules) {
-			continue
-		}
+	iq := IncidentQuery{Sort: IncidentSort(order), Modules: mods}
+	if hasAfter {
+		iq.After = after
+	}
+	if hasMin {
+		iq.MinConfidence = minConf
+	}
+	res, err := g.incidents.ListIncidents(r.Context(), iq)
+	if err != nil {
+		// The error can name internals (hosts, SQL). It goes to the log, never to the client.
+		log.Printf("gateway: list incidents failed: %v", err)
+		w.Header().Set("Retry-After", "5")
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Incidents are not available right now.")
+		return
+	}
+	out := make([]v1Incident, 0, len(res.Items))
+	pos := make([]pageItem, 0, len(res.Items))
+	for _, rec := range res.Items {
+		in := FromIncident(rec.Incident, rec.Extra)
 		attrs := in.MatchedAttrs
 		if attrs == nil {
 			attrs = []string{}
@@ -619,30 +628,7 @@ func (g *Gateway) v1ListIncidents(w http.ResponseWriter, r *http.Request) {
 			MatchedAttributes: attrs, DetectedAt: utc(in.DetectedAt), ActionTaken: in.ActionTaken,
 			ActionOutcome: in.ActionOutcome,
 		})
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		var less, greater bool
-		switch order {
-		case "detected_at", "-detected_at":
-			less, greater = a.DetectedAt.Before(b.DetectedAt), a.DetectedAt.After(b.DetectedAt)
-		default:
-			less, greater = a.Confidence < b.Confidence, a.Confidence > b.Confidence
-		}
-		if !less && !greater {
-			return a.ID < b.ID
-		}
-		if order[0] == '-' {
-			return greater
-		}
-		return less
-	})
-	pos := make([]pageItem, len(out))
-	for i, in := range out {
-		pos[i] = pageItem{Key: int64(in.Confidence), ID: in.ID}
-		if order == "detected_at" || order == "-detected_at" {
-			pos[i].Key = in.DetectedAt.UnixNano()
-		}
+		pos = append(pos, pageItem{Key: recordKey(rec, iq.normalized().Sort), ID: in.IncidentID})
 	}
 	servePage(g, w, r, "listIncidents", order[0] == '-', page, out, pos)
 }
