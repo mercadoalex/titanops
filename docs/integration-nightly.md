@@ -20,7 +20,7 @@ The schedule runs the `pinned` channel at 03:17 UTC. A manual run can choose the
 
 Be careful reading a green run:
 
-- The smoke test checks that the binary starts and its routes respond. It does **not** show that correlation is fed, that exporters send data, or that module health is real. Gateway health is seeded and the exporters are placeholders today ([STATUS](STATUS.md)). The smoke test therefore asserts status codes and valid JSON only, and never "operational".
+- The smoke test checks that the binary starts and its routes respond. It does **not** show that correlation is fed, that exporters send data, or that module health is real. Gateway health comes from the kernel since F3.3, but the in-repo modules run on simulated data and the exporters are placeholders today ([STATUS](STATUS.md)). The smoke test therefore asserts status codes and valid JSON only, and never "operational".
 - Module commands are each repository's own build and tests. They show a module still builds and its tests pass at that commit. They do not show the module works inside a cluster.
 - Nothing here exercises eBPF, Tetragon, ACME or sched_ext. Those need kernel features and real clusters.
 

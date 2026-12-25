@@ -10,7 +10,6 @@ import (
 
 // Gateway is the main struct that wires together all gateway components.
 type Gateway struct {
-	health       *HealthStore
 	actions      *ActionStore
 	audit        *AuditStore
 	overrides    *OverrideStore
@@ -18,6 +17,9 @@ type Gateway struct {
 	// incidents is what /v1/incidents and /api/correlations read. It is the in-memory
 	// correlations store until SetIncidentStore replaces it.
 	incidents    IncidentStore
+	// healthSource feeds /v1/modules/health and /api/health. Nil until SetModuleHealthSource:
+	// both routes then answer 503.
+	healthSource ModuleHealthSource
 	ollinai      *OllinAIStore
 	auth         *Authenticator
 	info         func(context.Context) PlatformInfo
@@ -32,7 +34,6 @@ type Gateway struct {
 
 // NewGateway creates a new Gateway with initialized stores.
 func NewGateway() *Gateway {
-	health := NewHealthStore()
 	actions := NewActionStore()
 	audit := NewAuditStore()
 	overrides := NewOverrideStore(audit, actions)
@@ -42,7 +43,6 @@ func NewGateway() *Gateway {
 	cursorKey := []byte(os.Getenv(EnvCursorKey))
 
 	return &Gateway{
-		health:          health,
 		actions:         actions,
 		audit:           audit,
 		overrides:       overrides,
@@ -66,6 +66,15 @@ func (g *Gateway) SetAuthenticator(a *Authenticator) { g.auth = a }
 func (g *Gateway) SetIncidentStore(s IncidentStore) {
 	if s != nil {
 		g.incidents = s
+	}
+}
+
+// SetModuleHealthSource sets the source of module health. Call it before RegisterRoutes.
+// Until it is set, /v1/modules/health answers 503 not_ready and /api/health answers 503.
+// The gateway never makes up module health. A nil source is ignored.
+func (g *Gateway) SetModuleHealthSource(s ModuleHealthSource) {
+	if s != nil {
+		g.healthSource = s
 	}
 }
 
@@ -119,11 +128,6 @@ func (g *Gateway) RegisterRoutes(mux *http.ServeMux) {
 
 // LegacyOverridesEnabled reports whether the rollback flag EnvLegacyOverrides is on.
 func (g *Gateway) LegacyOverridesEnabled() bool { return g.legacyOverrides }
-
-// Health returns the health store for direct access (e.g., from other services).
-func (g *Gateway) Health() *HealthStore {
-	return g.health
-}
 
 // Actions returns the action store for direct access.
 func (g *Gateway) Actions() *ActionStore {

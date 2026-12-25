@@ -21,7 +21,19 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modules := g.health.All(r.Context())
+	if g.healthSource == nil {
+		http.Error(w, "module health is not available", http.StatusServiceUnavailable)
+		return
+	}
+	records, err := g.healthSource.ListModuleHealth(r.Context())
+	if err != nil {
+		http.Error(w, "module health is not available", http.StatusServiceUnavailable)
+		return
+	}
+	modules := make([]ModuleHealth, 0, len(records))
+	for _, m := range records {
+		modules = append(modules, ModuleHealth{Module: m.Module, Status: legacyHealthStatus(m.State), Since: m.LastCheck})
+	}
 	writeJSON(w, http.StatusOK, modules)
 }
 

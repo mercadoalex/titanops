@@ -184,7 +184,8 @@ func TestResponsesCarrySecurityHeaders(t *testing.T) {
 }
 
 func TestBearerSchemeIsCaseInsensitive(t *testing.T) {
-	_, mux := setupTestGateway(t)
+	gw, mux := setupTestGateway(t)
+	gw.SetModuleHealthSource(oneModuleHealth())
 	rec := do(mux, http.MethodGet, "/api/health", nil, http.Header{"Authorization": []string{"bearer tok-viewer-vic"}})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200", rec.Code)

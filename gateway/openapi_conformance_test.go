@@ -60,9 +60,12 @@ func seededGateway(t *testing.T) (*Gateway, *http.ServeMux) {
 	ctx := context.Background()
 
 	fixed := time.Date(2030, 1, 2, 3, 0, 0, 0, time.UTC)
-	for i := range gw.health.modules {
-		gw.health.modules[i].Since = fixed
-	}
+	gw.SetModuleHealthSource(&fakeHealthSource{records: []ModuleHealthRecord{
+		{Module: "earthworm", State: HealthStateHealthy, LastCheck: fixed},
+		{Module: "tlapix", State: HealthStateHealthy, LastCheck: fixed},
+		{Module: "ebeecontrol", State: HealthStateHealthy, LastCheck: fixed},
+		{Module: "quack", State: HealthStateHealthy, LastCheck: fixed},
+	}})
 	gw.actions.Add(ctx, AutonomousAction{
 		ID: seedActionID, Module: "earthworm", ActionType: "cordon_node", Confidence: 0.87,
 		Reasoning: ReasoningChain{Observation: "node not ready", Analysis: "kubelet down", Action: "cordon", Alternatives: []string{"wait"}},

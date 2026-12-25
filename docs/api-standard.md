@@ -57,7 +57,7 @@ over the spec's `x-required-scopes` with mutation tests of the guard, and `GET /
 **Not built (⚪):** OIDC, scopes carried by a token, the events store, actions and approvals (F4), ingest (F3), single-resource `GET` for incidents and actions,
 a working `/livez` and `/readyz` (both answer `501`), the OllinAI contract repair (F2.5), a durable audit trail
 (F3.6, F3.7), and the audit fields `id`, `identity_kind`, `scope_used`, `idempotency_key_hash`, `source_ip`, `trigger_event_id`, `prev_hash`, `hash`.
-`/v1/modules/health` serves the gateway's seeded health store, not the kernel (the kernel aggregation lives in `cmd/titanops`).
+`/v1/modules/health` reads a `ModuleHealthSource` that `cmd/titanops` backs with the kernel (F3.3, 🟡). A module that is not running is `unhealthy` with its lifecycle state in `message`. Without a source the route answers `503 not_ready`.
 In a table below, a row without a state describes the target and is ⚪ unless it says 🟡.
 
 ## 1. Scope and principles
@@ -393,7 +393,7 @@ for one release after `/v1` ships.
 |---|---|---|---|---|---|
 | `/healthz` | GET | none | `/livez` and `/readyz` (⚪ not under `/v1`) | none | `/healthz` kept one release. `/readyz` reports readiness without internals |
 | `/api/info` | GET | viewer | `GET /v1/info` | `health:read` | Version, cluster id, component flags. Same fields |
-| `/api/health` | GET | viewer | merged into `GET /v1/modules/health` | `health:read` | Returns **seeded** data today. Two health routes exist with different state words (`operational`/`degraded`/`unavailable` vs `healthy`/`degraded`/`unhealthy`). `/v1` has one, with `healthy`/`degraded`/`unhealthy` (the kernel's words) |
+| `/api/health` | GET | viewer | merged into `GET /v1/modules/health` | `health:read` | Reads the same kernel-backed source as `/v1/modules/health` (F3.3); `unhealthy` is `unavailable` here, and it answers `503` without a source. Two health routes exist with different state words (`operational`/`degraded`/`unavailable` vs `healthy`/`degraded`/`unhealthy`). `/v1` has one, with `healthy`/`degraded`/`unhealthy` (the kernel's words) |
 | `/api/modules/health` | GET | viewer | `GET /v1/modules/health` | `health:read` | Today a JSON object keyed by module id. `/v1` returns `items`, each with `module` |
 | `/api/correlations?window=60m` | GET | viewer | `GET /v1/incidents?detected_after=...` | `incidents:read` | Renamed. `window` becomes `detected_after`. Paginated. Bare array becomes `items` |
 | (none) | GET | viewer | `GET /v1/incidents/{incident_id}` | `incidents:read` | New |

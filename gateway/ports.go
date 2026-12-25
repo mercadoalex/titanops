@@ -89,6 +89,32 @@ type IncidentStore interface {
 // ErrIncidentStoreUnavailable is what a store returns when it cannot answer.
 var ErrIncidentStoreUnavailable = errors.New("incident store unavailable")
 
+// The state words of a ModuleHealthRecord. They are the HealthState enum of the /v1 API.
+const (
+	HealthStateHealthy   = "healthy"
+	HealthStateDegraded  = "degraded"
+	HealthStateUnhealthy = "unhealthy"
+)
+
+// ModuleHealthRecord is the health of one module as a source reports it.
+type ModuleHealthRecord struct {
+	Module string
+	// State is one of the HealthState constants. A module that is not running (stopped,
+	// failed, not started) is unhealthy, with the reason in Message.
+	State   string
+	Message string
+	// LastCheck is when the source observed the module.
+	LastCheck time.Time
+}
+
+// ModuleHealthSource is the read port of the module health routes. The process that runs
+// the modules implements it (cmd/titanops adapts the kernel). The gateway holds no health
+// data of its own and invents none. A source returns one record per module it knows, and an
+// error instead of a partial list when it cannot answer.
+type ModuleHealthSource interface {
+	ListModuleHealth(ctx context.Context) ([]ModuleHealthRecord, error)
+}
+
 // normalized returns q with defaults applied and the limit capped.
 func (q IncidentQuery) normalized() IncidentQuery {
 	if !q.Sort.Valid() {

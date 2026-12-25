@@ -265,6 +265,10 @@ func main() {
 	})
 	// The incident routes read the correlation engine, not the empty in-memory store.
 	gw.SetIncidentStore(newEngineIncidentStore(engine, events.Options{}))
+	// Module health comes from the kernel: /v1/modules/health, /api/health and
+	// /api/modules/health all read this one source.
+	healthSource := newKernelHealthSource(kernel)
+	gw.SetModuleHealthSource(healthSource)
 	log.Println("API gateway initialized")
 
 	// 7. Register routes on HTTP mux
@@ -295,13 +299,8 @@ func main() {
 		_ = json.NewEncoder(w).Encode(info)
 	})))
 
-	// Module health endpoint, aggregated from the kernel (viewer role).
-	mux.Handle("/api/modules/health", gw.Protect(gateway.RoleViewer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		health := kernel.HealthCheckAll(r.Context())
-		data, _ := json.Marshal(health)
-		w.Write(data)
-	})))
+	// Legacy module health endpoint (viewer role), the same source as /v1/modules/health.
+	mux.Handle("/api/modules/health", gw.Protect(gateway.RoleViewer, legacyModulesHealthHandler(healthSource)))
 
 	log.Println("Routes registered: /api/health, /api/actions, /api/correlations, /api/overrides (410 Gone unless TITANOPS_GATEWAY_LEGACY_OVERRIDES=enabled), /api/audit, /api/explain/, /healthz, /api/info, /api/modules/health")
 

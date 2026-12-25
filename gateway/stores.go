@@ -7,49 +7,6 @@ import (
 	"time"
 )
 
-// HealthStore provides thread-safe in-memory storage for module health status.
-type HealthStore struct {
-	mu      sync.RWMutex
-	modules []ModuleHealth
-}
-
-// NewHealthStore creates a health store initialized with the four TitanOps modules.
-func NewHealthStore() *HealthStore {
-	now := time.Now().UTC()
-	return &HealthStore{
-		modules: []ModuleHealth{
-			{Module: "earthworm", Status: "operational", Since: now},
-			{Module: "tlapix", Status: "operational", Since: now},
-			{Module: "ebeecontrol", Status: "operational", Since: now},
-			{Module: "quack", Status: "operational", Since: now},
-		},
-	}
-}
-
-// All returns the health status of all modules.
-func (s *HealthStore) All(_ context.Context) []ModuleHealth {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	result := make([]ModuleHealth, len(s.modules))
-	copy(result, s.modules)
-	return result
-}
-
-// Update updates the status of a specific module.
-func (s *HealthStore) Update(_ context.Context, module, status string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	for i := range s.modules {
-		if s.modules[i].Module == module {
-			s.modules[i].Status = status
-			s.modules[i].Since = time.Now().UTC()
-			return
-		}
-	}
-}
-
 // ActionStore provides thread-safe in-memory storage for autonomous actions.
 type ActionStore struct {
 	mu      sync.RWMutex

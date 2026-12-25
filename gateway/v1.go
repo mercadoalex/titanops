@@ -451,6 +451,7 @@ func utc(t time.Time) time.Time { return t.UTC() }
 type v1ModuleHealth struct {
 	Module    string    `json:"module"`
 	State     string    `json:"state"`
+	Message   string    `json:"message,omitempty"`
 	LastCheck time.Time `json:"last_check"`
 }
 
@@ -545,17 +546,26 @@ func toV1Action(a AutonomousAction) v1Action {
 	}
 }
 
-// healthState maps the state words of the legacy health store to the kernel words that
-// /v1 uses. An unknown word is passed through: the enum is open.
-func healthState(legacy string) string {
-	switch legacy {
-	case "operational":
-		return "healthy"
-	case "unavailable":
-		return "unhealthy"
+// legacyHealthStatus maps a health state of the port to the words of the legacy /api/health.
+func legacyHealthStatus(state string) string {
+	switch state {
+	case HealthStateHealthy:
+		return "operational"
+	case HealthStateDegraded:
+		return "degraded"
 	default:
-		return legacy
+		return "unavailable"
 	}
+}
+
+// maxHealthMessage is the maxLength of ModuleHealth.message in the OpenAPI file.
+const maxHealthMessage = 512
+
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }
 
 // ---- handlers ----
@@ -579,9 +589,20 @@ func (g *Gateway) v1ModuleHealth(w http.ResponseWriter, r *http.Request) {
 	if !newQuery(r).ok(w) {
 		return
 	}
+	if g.healthSource == nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Module health is not available.")
+		return
+	}
+	records, err := g.healthSource.ListModuleHealth(r.Context())
+	if err != nil {
+		writeProblem(w, r, http.StatusServiceUnavailable, CodeNotReady, "Module health is not available.")
+		return
+	}
 	out := []v1ModuleHealth{}
-	for _, m := range g.health.All(r.Context()) {
-		out = append(out, v1ModuleHealth{Module: m.Module, State: healthState(m.Status), LastCheck: utc(m.Since)})
+	for _, m := range records {
+		out = append(out, v1ModuleHealth{
+			Module: m.Module, State: m.State, Message: truncateRunes(m.Message, maxHealthMessage), LastCheck: utc(m.LastCheck),
+		})
 	}
 	writeV1JSON(w, http.StatusOK, items{out})
 }
