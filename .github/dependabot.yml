@@ -108,6 +108,12 @@ updates:
       interval: weekly
     commit-message:
       prefix: "chore(deps)"
+  - package-ecosystem: gomod
+    directory: /tools/openapits
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(deps)"
   - package-ecosystem: npm
     directory: /dashboard
     schedule:

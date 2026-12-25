@@ -379,6 +379,16 @@ body {
   color: #000;
 }
 
+.btn-resume {
+  background: var(--color-border);
+  color: var(--color-text);
+}
+
+.override-buttons button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .btn-confirm {
   background: var(--color-accent);
   color: #fff;

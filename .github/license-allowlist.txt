@@ -13,6 +13,8 @@ ISC
 Unlicense
 CC0-1.0
 0BSD
+# Permissive (comparable to MIT). A devDependency of the dashboard tests (jsdom brings lru-cache).
+BlueOak-1.0.0
 # Allowed with care: copyleft per file. Changes to MPL files must be published under MPL.
 MPL-2.0
 # Data package (caniuse-lite, a build-time dev dependency of the dashboard). Not linked into a binary.

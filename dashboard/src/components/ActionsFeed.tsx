@@ -1,24 +1,30 @@
 import { useEffect, useState } from 'react';
-import { fetchActions } from '../api/client';
-import type { AutonomousAction } from '../types';
+import { listActions } from '../api/client';
+import type { Action } from '../api/generated/titanops-v1';
 
 interface ActionsFeedProps {
   onSelectAction?: (actionId: string) => void;
 }
 
 export function ActionsFeed({ onSelectAction }: ActionsFeedProps) {
-  const [actions, setActions] = useState<AutonomousAction[]>([]);
+  const [actions, setActions] = useState<Action[]>([]);
   const [moduleFilter, setModuleFilter] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function load() {
       try {
-        const data = await fetchActions(50);
+        // Newest first (the v1 default). The module filter is applied by the server.
+        const page = await listActions(
+          { page_size: 50, module: moduleFilter ? [moduleFilter] : undefined },
+          undefined,
+          controller.signal,
+        );
         if (active) {
-          setActions(data);
+          setActions(page.items);
           setError(null);
         }
       } catch (err) {
@@ -30,13 +36,10 @@ export function ActionsFeed({ onSelectAction }: ActionsFeedProps) {
     const interval = setInterval(load, 10000);
     return () => {
       active = false;
+      controller.abort();
       clearInterval(interval);
     };
-  }, []);
-
-  const filteredActions = moduleFilter
-    ? actions.filter((a) => a.module === moduleFilter)
-    : actions;
+  }, [moduleFilter]);
 
   return (
     <section aria-labelledby="actions-feed-heading">
@@ -66,7 +69,7 @@ export function ActionsFeed({ onSelectAction }: ActionsFeedProps) {
         </p>
       )}
       <ol className="actions-feed-list" role="list">
-        {filteredActions.map((action) => (
+        {actions.map((action) => (
           <li key={action.id} className="action-item">
             <header className="action-header">
               <strong>{action.module}</strong>
@@ -74,8 +77,8 @@ export function ActionsFeed({ onSelectAction }: ActionsFeedProps) {
               <span className={`action-outcome outcome-${action.outcome}`}>
                 {action.outcome}
               </span>
-              <time dateTime={action.timestamp}>
-                {new Date(action.timestamp).toLocaleString()}
+              <time dateTime={action.time}>
+                {new Date(action.time).toLocaleString()}
               </time>
             </header>
             <dl className="reasoning-chain">
@@ -87,7 +90,7 @@ export function ActionsFeed({ onSelectAction }: ActionsFeedProps) {
               <dd>{action.reasoning.action}</dd>
             </dl>
             <p className="action-confidence">
-              Confidence: {(action.confidence * 100).toFixed(1)}%
+              Confidence: {action.confidence}%
             </p>
             {onSelectAction && (
               <button

@@ -1,23 +1,37 @@
 import { useEffect, useState } from 'react';
-import { fetchAudit } from '../api/client';
-import type { AuditEntry, AuditFilter } from '../types';
+import { listAuditEntries } from '../api/client';
+import type { AuditEntry } from '../api/generated/titanops-v1';
 
 const PAGE_SIZE = 20;
 
+interface Filter {
+  module?: string;
+  action_type?: string;
+}
+
 export function AuditTrail() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [filter, setFilter] = useState<AuditFilter>({ page: 1, page_size: PAGE_SIZE });
+  const [filter, setFilter] = useState<Filter>({});
+  // Cursors of the pages after the first. The last one is the current page; empty means the first page.
+  const [trail, setTrail] = useState<string[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     setLoading(true);
 
-    fetchAudit(filter)
-      .then((data) => {
+    listAuditEntries(
+      { page_size: PAGE_SIZE, module: filter.module, action_type: filter.action_type },
+      trail[trail.length - 1],
+      controller.signal,
+    )
+      .then((page) => {
         if (active) {
-          setEntries(data);
+          setEntries(page.items);
+          setNextCursor(page.nextCursor);
           setError(null);
         }
       })
@@ -30,23 +44,26 @@ export function AuditTrail() {
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [filter]);
+  }, [filter, trail]);
 
   function handleModuleFilter(module: string) {
-    setFilter((prev) => ({ ...prev, module: module || undefined, page: 1 }));
+    setFilter((prev) => ({ ...prev, module: module || undefined }));
+    setTrail([]);
   }
 
   function handleActionTypeFilter(actionType: string) {
-    setFilter((prev) => ({ ...prev, action_type: actionType || undefined, page: 1 }));
+    setFilter((prev) => ({ ...prev, action_type: actionType || undefined }));
+    setTrail([]);
   }
 
   function handleNextPage() {
-    setFilter((prev) => ({ ...prev, page: (prev.page ?? 1) + 1 }));
+    if (nextCursor) setTrail((prev) => [...prev, nextCursor]);
   }
 
   function handlePrevPage() {
-    setFilter((prev) => ({ ...prev, page: Math.max(1, (prev.page ?? 1) - 1) }));
+    setTrail((prev) => prev.slice(0, -1));
   }
 
   return (
@@ -106,24 +123,24 @@ export function AuditTrail() {
               <th scope="col">Confidence</th>
               <th scope="col">Reasoning</th>
               <th scope="col">Outcome</th>
-              <th scope="col">Operator</th>
+              <th scope="col">Identity</th>
             </tr>
           </thead>
           <tbody>
             {entries.map((entry, i) => (
-              <tr key={`${entry.timestamp}-${i}`}>
+              <tr key={`${entry.time}-${i}`}>
                 <td>
-                  <time dateTime={entry.timestamp}>
-                    {new Date(entry.timestamp).toLocaleString()}
+                  <time dateTime={entry.time}>
+                    {new Date(entry.time).toLocaleString()}
                   </time>
                 </td>
                 <td>{entry.module}</td>
                 <td>{entry.action_type}</td>
-                <td className="audit-trigger">{entry.trigger_event}</td>
-                <td>{(entry.confidence * 100).toFixed(1)}%</td>
-                <td className="audit-reasoning">{entry.reasoning}</td>
+                <td className="audit-trigger">{entry.trigger_event ?? 'n/a'}</td>
+                <td>{entry.confidence === undefined ? 'n/a' : `${entry.confidence}%`}</td>
+                <td className="audit-reasoning">{entry.reasoning ?? 'n/a'}</td>
                 <td>{entry.outcome}</td>
-                <td>{entry.operator_id || '—'}</td>
+                <td>{entry.identity || 'n/a'}</td>
               </tr>
             ))}
           </tbody>
@@ -131,14 +148,14 @@ export function AuditTrail() {
       </div>
 
       <nav className="audit-pagination" aria-label="Audit trail pagination">
-        <button type="button" onClick={handlePrevPage} disabled={(filter.page ?? 1) <= 1}>
+        <button type="button" onClick={handlePrevPage} disabled={trail.length === 0 || loading}>
           ← Previous
         </button>
-        <span>Page {filter.page ?? 1}</span>
+        <span>Page {trail.length + 1}</span>
         <button
           type="button"
           onClick={handleNextPage}
-          disabled={entries.length < PAGE_SIZE}
+          disabled={!nextCursor || loading}
         >
           Next →
         </button>

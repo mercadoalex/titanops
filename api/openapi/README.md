@@ -44,6 +44,39 @@ keywords this file uses and fails on any other, so it cannot skip a rule silentl
 transitive modules and a newer Go version than CI uses, and a supply-chain review for a check that needs a dozen keywords. The checker does not validate the OpenAPI document itself
 (that is the Redocly lint above) and does not cover `format` values other than `date-time`.
 
+## TypeScript client (F2.4c)
+
+🟡 Built, not run against a live gateway. The dashboard talks to `/v1` through a client generated from this file.
+
+```
+bash scripts/gen-dashboard-client.sh            # regenerate dashboard/src/api/generated/titanops-v1.ts
+bash scripts/gen-dashboard-client.sh --check    # CI: fail if the committed file is stale
+```
+
+The generator is `tools/openapits` (Go, `gopkg.in/yaml.v3`). It writes the TypeScript types of the schemas reachable
+from the `x-status: built-legacy` operations (plus `Problem`) and a typed operation table (method, path, scopes, path and
+query parameters, `Idempotency-Key` and `If-Match` rules, pagination, ETag). The dashboard wrapper
+(`dashboard/src/api/client.ts`) is hand-written over that table. The generated file is committed, and `go test` in
+`tools/openapits` also fails when it does not match this file.
+
+**Decision.** `openapi-typescript` 7.13 (MIT) was considered. It pulls `@redocly/openapi-core` and its tree
+(`yargs-parser`, `change-case`, `parse-json`, `supports-color`, `ansi-colors`, `js-yaml`, `minimatch`...) into the dashboard
+lockfile, for a spec that uses a small subset of keywords. `openapi-fetch` would add a runtime dependency. The Go
+generator adds no npm package, runs offline once the Go module cache is warm, follows the approach of the conformance
+checker in `gateway/` (it supports only the keywords this file uses and fails on any other, so it cannot drop a rule
+silently), and its output is committed and checked in CI. `vitest` was rejected for the tests: 2.x pulls `tinypool`
+(critical advisories) and 4.x needs `vite` 6 or later. The dashboard tests use `node:test`, `esbuild` and `jsdom`.
+
+What it does not do:
+
+* It does not validate responses at run time. The types describe what the gateway promises, not what arrived.
+* It does not enforce schema constraints (`pattern`, `minimum`, `maxLength`...). The gateway does. Only the pattern of
+  path parameters is copied into the table, so the client refuses an id such as `a/b` before sending it.
+* It leaves out planned operations (`x-status: planned`, tags `Planned-*`). Fields whose description starts with
+  `⚪ Planned` stay optional and carry a `@planned` JSDoc tag.
+* It fails, naming the keyword and its JSON pointer, on any keyword it does not know in a schema, a parameter or an
+  operation it reads. Adding such a keyword to this file means teaching the generator first.
+
 ## Where the code differs from the original proposal
 
 PR 4b-1, 4b-2 and 4b-3 changed the file where the code legitimately differs. Each item is also in the `description` of the operation or schema it affects.

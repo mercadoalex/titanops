@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { fetchOllinAI } from '../api/client';
-import type { DeploymentRiskEntry, DORAMetrics } from '../types';
+import { getOllinAI } from '../api/client';
+import type { DeploymentRiskEntry, DORAMetrics } from '../api/generated/titanops-v1';
 
 export function OllinAIPanel() {
   const [deployments, setDeployments] = useState<DeploymentRiskEntry[]>([]);
@@ -9,13 +9,14 @@ export function OllinAIPanel() {
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function poll() {
       try {
-        const data = await fetchOllinAI();
-        if (active) {
+        const data = await getOllinAI(controller.signal);
+        if (active && data) {
           setDeployments(data.recent_deployments.slice(0, 10));
-          setDora(data.dora_metrics);
+          setDora(data.dora_metrics ?? null);
           setError(null);
         }
       } catch {
@@ -29,6 +30,7 @@ export function OllinAIPanel() {
     const interval = setInterval(poll, 30000);
     return () => {
       active = false;
+      controller.abort();
       clearInterval(interval);
     };
   }, []);
@@ -58,8 +60,8 @@ export function OllinAIPanel() {
             <span className="ollinai-risk-commit" title={d.commit_sha}>
               {d.commit_sha.slice(0, 7)}
             </span>
-            <time className="ollinai-risk-time" dateTime={d.timestamp}>
-              {new Date(d.timestamp).toLocaleString()}
+            <time className="ollinai-risk-time" dateTime={d.time}>
+              {new Date(d.time).toLocaleString()}
             </time>
           </li>
         ))}
