@@ -184,3 +184,100 @@ func TestClassifyAndHandshakeClass(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+// The defaults must let a module send at its sustained rate for longer than the replay window
+// without the cache refusing events (review: 100/s over a 65 minute window needs 390000
+// entries per module, the cache held 65536).
+func TestDefaultRatesFitTheReplayCache(t *testing.T) {
+	l := DefaultLimits()
+	ttl := events.DefaultMaxAge + events.DefaultMaxFutureSkew
+	if w := l.ReplayCapacityWarning(ttl); w != "" {
+		t.Fatalf("defaults do not fit: %s", w)
+	}
+	c := newReplayCache(ttl, l.ReplayMaxEntries, l.ReplayMaxPerIdentity)
+	now, n := t0, 0
+	step := time.Duration(float64(time.Second) / l.IdentityRate)
+	for now.Sub(t0) < 2*ttl { // two windows, so the steady state is reached
+		now = now.Add(step)
+		n++
+		if c.add("m", strconv.Itoa(n), now) != replayNew {
+			t.Fatalf("event %d (%s in) refused at the default sustained rate", n, now.Sub(t0))
+		}
+	}
+	// All modules together at the global rate.
+	g := newReplayCache(ttl, l.ReplayMaxEntries, l.ReplayMaxPerIdentity)
+	now, n = t0, 0
+	step = time.Duration(float64(time.Second) / l.GlobalRate)
+	for now.Sub(t0) < 2*ttl {
+		now = now.Add(step)
+		n++
+		if g.add("m"+strconv.Itoa(n%8), strconv.Itoa(n), now) != replayNew {
+			t.Fatalf("event %d (%s in) refused at the default global rate", n, now.Sub(t0))
+		}
+	}
+	// A configuration that does not fit is reported.
+	if w := (Limits{IdentityRate: 100}).ReplayCapacityWarning(ttl); !strings.Contains(w, "IdentityRate") {
+		t.Fatalf("no warning for 100/s per module: %q", w)
+	}
+	if w := (Limits{GlobalRate: 500}).ReplayCapacityWarning(ttl); !strings.Contains(w, "GlobalRate") {
+		t.Fatalf("no warning for 500/s in total: %q", w)
+	}
+}
+
+// With no stream rate configured the stream bucket follows the identity bucket (review: it got
+// 50/100 against an identity budget of 100/200 when the environment was unset).
+func TestStreamLimitsFollowTheIdentityLimits(t *testing.T) {
+	d := DefaultLimits()
+	if d.StreamRate != d.IdentityRate || d.StreamBurst != d.IdentityBurst {
+		t.Fatalf("defaults: stream %g/%g identity %g/%g", d.StreamRate, d.StreamBurst, d.IdentityRate, d.IdentityBurst)
+	}
+	l := Limits{IdentityRate: 7, IdentityBurst: 9}.withDefaults()
+	if l.StreamRate != 7 || l.StreamBurst != 9 {
+		t.Fatalf("stream %g/%g, want 7/9", l.StreamRate, l.StreamBurst)
+	}
+	l = Limits{IdentityRate: 7, StreamRate: 3}.withDefaults()
+	if l.StreamRate != 3 {
+		t.Fatalf("an explicit stream rate was replaced: %g", l.StreamRate)
+	}
+}
+
+// forget leaves the item in order, so add and forget cycling at the event rate (a full queue)
+// must not grow the slice up to rate times the window.
+func TestReplayCacheOrderStaysBoundedWhenIdsAreForgotten(t *testing.T) {
+	c := newReplayCache(time.Hour, 1000, 1000)
+	now := t0
+	for i := 0; i < 100000; i++ {
+		now = now.Add(time.Millisecond)
+		id := strconv.Itoa(i)
+		if c.add("m", id, now) != replayNew {
+			t.Fatal("refused")
+		}
+		c.forget("m", id)
+	}
+	if n := len(c.order) - c.head; n > 5000 {
+		t.Fatalf("order holds %d dead items", n)
+	}
+	// Live entries survive the compaction.
+	for i := 0; i < 50; i++ {
+		c.add("m", "live"+strconv.Itoa(i), now)
+	}
+	for i := 0; i < 5000; i++ {
+		id := "x" + strconv.Itoa(i)
+		c.add("m", id, now)
+		c.forget("m", id)
+	}
+	for i := 0; i < 50; i++ {
+		if c.add("m", "live"+strconv.Itoa(i), now) != replayDuplicate {
+			t.Fatalf("live id %d lost by the compaction", i)
+		}
+	}
+}
+
+func TestConnectionLimitValidation(t *testing.T) {
+	if err := (Limits{MaxConnections: 2, MaxConnectionsPerIdentity: 3}).withDefaults().validate(); err == nil {
+		t.Fatal("per identity connections above the total accepted")
+	}
+	if DefaultLimits().MaxConnectionsPerIdentity != 8 {
+		t.Fatal("default per identity connections")
+	}
+}

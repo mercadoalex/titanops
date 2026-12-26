@@ -36,6 +36,8 @@ const (
 	envIngestMaxStreamLifetime = "TITANOPS_INGEST_GRPC_MAX_STREAM_LIFETIME"
 	envIngestIdleTimeout       = "TITANOPS_INGEST_GRPC_IDLE_TIMEOUT"
 	envIngestQueueSize         = "TITANOPS_INGEST_GRPC_QUEUE_SIZE"
+	envIngestReplayMax         = "TITANOPS_INGEST_GRPC_REPLAY_MAX_ENTRIES"
+	envIngestReplayMaxPerID    = "TITANOPS_INGEST_GRPC_REPLAY_MAX_PER_IDENTITY"
 
 	defaultIngestAddr = ":9443"
 )
@@ -142,6 +144,11 @@ func loadIngestGRPCConfig(getenv func(string) string) (IngestGRPCConfig, error) 
 		}},
 		{envIngestIdleTimeout, func(r string) (err error) { c.Limits.IdleTimeout, err = envDuration(envIngestIdleTimeout, r); return }},
 		{envIngestQueueSize, func(r string) (err error) { c.Limits.QueueSize, err = envInt(envIngestQueueSize, r, 1); return }},
+		{envIngestReplayMax, func(r string) (err error) { c.Limits.ReplayMaxEntries, err = envInt(envIngestReplayMax, r, 1); return }},
+		{envIngestReplayMaxPerID, func(r string) (err error) {
+			c.Limits.ReplayMaxPerIdentity, err = envInt(envIngestReplayMaxPerID, r, 1)
+			return
+		}},
 	} {
 		if v := getenv(s.name); v != "" {
 			if err := s.do(v); err != nil {
@@ -149,9 +156,9 @@ func loadIngestGRPCConfig(getenv func(string) string) (IngestGRPCConfig, error) 
 			}
 		}
 	}
-	// The per-stream bucket follows the identity bucket, so one stream can use the full
-	// identity budget and the identity limit is the one that binds.
-	c.Limits.StreamRate, c.Limits.StreamBurst = c.Limits.IdentityRate, c.Limits.IdentityBurst
+	// The per-stream bucket is left at zero: the library makes it follow the identity bucket
+	// after the identity defaults, so one stream can use the full identity budget and the
+	// identity limit is the one that binds, with or without these variables set.
 	return c, nil
 }
 
@@ -194,8 +201,18 @@ func startIngestGRPC(cfg IngestGRPCConfig, engine *correlation.Engine, ln net.Li
 	return g, nil
 }
 
-// stop shuts the channel down: no new streams, queued events handed to the engine.
+// ingestStopBudget is the most time the channel may take to stop inside the process shutdown
+// deadline. A client that keeps a connection open after the GOAWAY would otherwise hold
+// Shutdown until the whole deadline, leaving nothing for kernel.StopAll and the HTTP server.
+// When the budget ends the connections are closed by force and events still queued are lost
+// (the agent was told ACCEPTED, which only means queued: docs/agent-channel.md).
+var ingestStopBudget = 10 * time.Second
+
+// stop shuts the channel down: no new streams, queued events handed to the engine. It uses
+// at most ingestStopBudget of ctx.
 func (g *ingestGRPC) stop(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, ingestStopBudget)
+	defer cancel()
 	err := g.srv.Shutdown(ctx)
 	s := g.srv.Stats()
 	log.Printf("Agent channel stopped: %d events accepted, %d delivered, %d engine refusals", s.EventsAccepted, s.DeliveredToEngine, s.SinkErrors)

@@ -87,8 +87,8 @@ func (Result) EnumDescriptor() ([]byte, []int) {
 	return file_titanops_agent_v1_agent_proto_rawDescGZIP(), []int{0}
 }
 
-// RejectReason is a stable code. The agent may retry only RATE_LIMITED, OVERLOADED and
-// UNAVAILABLE, later. A retry of the same event id after ACCEPTED is a DUPLICATE.
+// RejectReason is a stable code. The agent may retry only RATE_LIMITED and OVERLOADED,
+// later. UNAVAILABLE is reserved: the core does not send it (see below). A retry of the same event id after ACCEPTED is a DUPLICATE.
 type RejectReason int32
 
 const (
@@ -107,7 +107,9 @@ const (
 	RejectReason_REJECT_REASON_OVERLOADED RejectReason = 6
 	// The event is larger than the limit.
 	RejectReason_REJECT_REASON_TOO_LARGE RejectReason = 7
-	// The core is shutting down.
+	// Reserved, never sent by the core. When the core shuts down it ends the stream with the
+	// gRPC status UNAVAILABLE instead, and the agent reconnects. The value stays so that the
+	// number 8 is not reused with another meaning.
 	RejectReason_REJECT_REASON_UNAVAILABLE RejectReason = 8
 )
 
@@ -252,7 +254,8 @@ type IngestRequest_Event struct {
 }
 
 type IngestRequest_CloudEventJson struct {
-	// The event as a structured-mode CloudEvents JSON document (ADR 0001), at most 64 KiB.
+	// The event as a structured-mode CloudEvents JSON document (ADR 0001), at most 144 KiB (events.MaxCloudEventBytes, 147456 bytes).
+	// A larger document is rejected with TOO_LARGE.
 	CloudEventJson []byte `protobuf:"bytes,3,opt,name=cloud_event_json,json=cloudEventJson,proto3,oneof"`
 }
 

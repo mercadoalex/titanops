@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mercadoalex/titanops/correlation"
+	agentchannel "github.com/mercadoalex/titanops/shared/titanops-agentchannel"
 	"github.com/mercadoalex/titanops/shared/titanops-agentchannel/client"
 	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
@@ -457,3 +459,80 @@ func TestRunServesTheChannelAndStopsItOnShutdown(t *testing.T) {
 		t.Fatal("the agent channel still accepts connections after shutdown")
 	}
 }
+
+func TestIngestGRPCReplayLimitsAndStreamRateDefault(t *testing.T) {
+	env := validIngestEnv()
+	env[envIngestReplayMax], env[envIngestReplayMaxPerID] = "1000", "100"
+	c, err := loadIngestGRPCConfig(envFrom(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.ReplayMaxEntries != 1000 || c.Limits.ReplayMaxPerIdentity != 100 {
+		t.Fatalf("%+v", c.Limits)
+	}
+	for _, k := range []string{envIngestReplayMax, envIngestReplayMaxPerID} {
+		bad := validIngestEnv()
+		bad[k] = "0"
+		if _, err := loadIngestGRPCConfig(envFrom(bad)); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=0: %v", k, err)
+		}
+	}
+	// With the rate variables unset, a stream gets the identity budget, not a smaller one.
+	got, err := loadIngestGRPCConfig(envFrom(validIngestEnv()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eff := got.Limits
+	if eff.StreamRate != 0 || eff.IdentityRate != 0 {
+		t.Fatalf("unset variables must stay unset for the library defaults: %+v", eff)
+	}
+	if l := agentchannel.DefaultLimits(); l.StreamRate != l.IdentityRate || l.StreamBurst != l.IdentityBurst {
+		t.Fatalf("stream %g/%g identity %g/%g", l.StreamRate, l.StreamBurst, l.IdentityRate, l.IdentityBurst)
+	}
+}
+
+// A client that keeps its connection open after the GOAWAY must not hold the shutdown for the
+// whole process deadline: the channel stops within ingestStopBudget and the caller keeps the
+// rest of its time for the modules and the HTTP server.
+func TestAgentChannelStopHasItsOwnBudget(t *testing.T) {
+	old := ingestStopBudget
+	ingestStopBudget = 700 * time.Millisecond
+	defer func() { ingestStopBudget = old }()
+
+	env := startChannel(t)
+	dir := t.TempDir()
+	env.ca.issue(t, dir, "spiffe://cluster-a.titanops.local/ns/titanops/sa/earthworm-agent")
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(env.ca.pem)
+	conn, err := tls.Dial("tcp", env.addr, &tls.Config{RootCAs: pool, ServerName: "ingest.test", MinVersion: tls.VersionTLS13,
+		Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// HTTP/2 preface and an empty SETTINGS frame, then silence: the connection is never closed.
+	if _, err := conn.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	err = env.ch.stop(ctx)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("stop took %s with a 700ms budget", d)
+	}
+	if err == nil {
+		t.Fatal("a forced stop returned no error")
+	}
+	if ctx.Err() != nil || time.Until(deadlineOf(ctx)) < 20*time.Second {
+		t.Fatal("the channel used the caller's whole deadline")
+	}
+}
+
+func deadlineOf(ctx context.Context) time.Time { d, _ := ctx.Deadline(); return d }

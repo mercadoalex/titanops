@@ -119,7 +119,7 @@ func TestChartAgentChannelEnvIsReadByTheBinaryAndStartsIt(t *testing.T) {
 		if !g.Enabled || g.Addr != ":9443" || g.Policy.TrustDomain != "cluster-a.titanops.local" || len(g.Policy.Modules) != 2 {
 			t.Errorf("config from the chart: %+v", g)
 		}
-		if g.Limits.IdentityRate != 100 || g.Limits.QueueSize != 1024 || g.ReloadInterval.String() != "1m0s" {
+		if g.Limits.IdentityRate != 16 || g.Limits.GlobalRate != 64 || g.Limits.ReplayMaxPerIdentity != 65536 || g.Limits.ReplayMaxEntries != 262144 || g.Limits.QueueSize != 1024 || g.ReloadInterval.String() != "1m0s" {
 			t.Errorf("limits from the chart: %+v", g.Limits)
 		}
 		c := dep.Spec.Template.Spec.Containers[0]
@@ -212,6 +212,11 @@ func TestChartAgentChannelObjects(t *testing.T) {
 	}
 	if get2(byName["Certificate/check-titanops-ingest-ca"], "spec", "isCA") != true {
 		t.Error("the CA certificate is not isCA")
+	}
+	// The CA keeps its key when it renews, so client certificates issued before the renewal
+	// still verify (rotationPolicy Always would leave only the new CA in the server Secret).
+	if got := get2(byName["Certificate/check-titanops-ingest-ca"], "spec", "privateKey", "rotationPolicy"); got != "Never" {
+		t.Errorf("the CA rotationPolicy is %v, want Never", got)
 	}
 	// The module client certificate: exactly one URI SAN with the expected form, no other SAN.
 	cc := byName["Certificate/earthworm-agent"]

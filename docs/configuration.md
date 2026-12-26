@@ -44,13 +44,15 @@ The chart sets all of these from `ingest.grpc.*` when `ingest.grpc.enabled` is t
 | `TITANOPS_INGEST_GRPC_IDENTITIES` | none, required | `ingest.grpc.identities` | `namespace/serviceaccount=module`, comma separated. One identity per module. Module in the registry. `correlation` and `titanops` are refused |
 | `TITANOPS_INGEST_GRPC_RELOAD_INTERVAL` | `1m` | `ingest.grpc.reloadInterval` | Positive duration |
 | `TITANOPS_INGEST_GRPC_MAX_STREAMS_PER_IDENTITY` | `4` | `ingest.grpc.limits.maxStreamsPerIdentity` | Integer, 1 or more |
-| `TITANOPS_INGEST_GRPC_IDENTITY_RATE` | `100` | `ingest.grpc.limits.identityRate` | Events per second, positive. Also sets the per-stream rate |
+| `TITANOPS_INGEST_GRPC_IDENTITY_RATE` | `16` | `ingest.grpc.limits.identityRate` | Events per second, positive. The per-stream rate follows it. Rate times 3900 s must fit the replay memory below (the core warns at start when not) |
 | `TITANOPS_INGEST_GRPC_IDENTITY_BURST` | `200` | `ingest.grpc.limits.identityBurst` | Positive. Also sets the per-stream burst |
-| `TITANOPS_INGEST_GRPC_GLOBAL_RATE` | `500` | `ingest.grpc.limits.globalRate` | Events per second, positive |
+| `TITANOPS_INGEST_GRPC_GLOBAL_RATE` | `64` | `ingest.grpc.limits.globalRate` | Events per second, positive. Rate times 3900 s must fit the replay memory |
 | `TITANOPS_INGEST_GRPC_GLOBAL_BURST` | `1000` | `ingest.grpc.limits.globalBurst` | Positive |
 | `TITANOPS_INGEST_GRPC_MAX_STREAM_LIFETIME` | `1h` | `ingest.grpc.limits.maxStreamLifetime` | Positive duration. A removed CA or identity takes effect on open streams within this time |
-| `TITANOPS_INGEST_GRPC_IDLE_TIMEOUT` | `5m` | `ingest.grpc.limits.idleTimeout` | Positive duration |
+| `TITANOPS_INGEST_GRPC_IDLE_TIMEOUT` | `5m` | `ingest.grpc.limits.idleTimeout` | Positive duration. Also closes a connection with no open stream |
 | `TITANOPS_INGEST_GRPC_QUEUE_SIZE` | `1024` | `ingest.grpc.limits.queueSize` | Integer, 1 or more. A full queue rejects with `OVERLOADED` |
+| `TITANOPS_INGEST_GRPC_REPLAY_MAX_ENTRIES` | `262144` | `ingest.grpc.limits.replayMaxEntries` | Integer, 1 or more. Memory of the duplicate check, all modules. Needs at least global rate x 3900 |
+| `TITANOPS_INGEST_GRPC_REPLAY_MAX_PER_IDENTITY` | `65536` | `ingest.grpc.limits.replayMaxPerIdentity` | Integer, 1 or more, not above the total. Needs at least identity rate x 3900 |
 
 The chart also needs exactly one of `ingest.grpc.tls.existingSecret` and `ingest.grpc.certManager.enabled`, and `ingest.grpc.networkPolicy.from` when the policy is on. Without them the render fails. The Service `<fullname>-ingest` exposes port 9443 inside the cluster. The probes do not use that port. Other limits (message size, connections, total streams, handshake timeout, rejected-in-a-row, replay memory) have fixed defaults in `shared/titanops-agentchannel/limits.go` and no variable.
 

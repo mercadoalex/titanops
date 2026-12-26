@@ -140,6 +140,10 @@ spec:
               value: {{ .limits.idleTimeout | quote }}
             - name: TITANOPS_INGEST_GRPC_QUEUE_SIZE
               value: {{ .limits.queueSize | quote }}
+            - name: TITANOPS_INGEST_GRPC_REPLAY_MAX_ENTRIES
+              value: {{ .limits.replayMaxEntries | quote }}
+            - name: TITANOPS_INGEST_GRPC_REPLAY_MAX_PER_IDENTITY
+              value: {{ .limits.replayMaxPerIdentity | quote }}
             {{- end }}
             {{- end }}
           livenessProbe:

@@ -54,7 +54,12 @@ spec:
   privateKey:
     algorithm: ECDSA
     size: 256
-    rotationPolicy: Always
+    # Never, not Always: a renewed CA keeps its key, so client certificates issued before the
+    # renewal still verify against the new CA certificate. With Always, the server Secret's
+    # ca.crt would hold only the new CA after the next server renewal and every client
+    # certificate signed by the old one would be refused until it was reissued. Replacing the
+    # CA key is a manual, overlapping change (docs/agent-channel.md, "Rotating the CA").
+    rotationPolicy: Never
   issuerRef:
     name: {{ include "titanops.fullname" . }}-ingest-bootstrap
     kind: Issuer

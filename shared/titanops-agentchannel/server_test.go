@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
@@ -775,5 +776,110 @@ func TestLifetimeCountsFromTheConnection(t *testing.T) {
 	mustCode(t, err, codes.DeadlineExceeded)
 	if d := time.Since(start); d > 1150*time.Millisecond {
 		t.Fatalf("the second stream lived %s: the lifetime was counted from the stream, not from the connection", d)
+	}
+}
+
+// MaxConnections caps open connections, also the ones that never finish the handshake. It
+// stops the slots from being taken without limit, and gives them back when a connection ends.
+func TestMaxConnectionsCapsOpenConnections(t *testing.T) {
+	e := newEnv(t, func(c *Config) {
+		c.Limits = Limits{MaxConnections: 2, MaxConnectionsPerIdentity: 2, HandshakeTimeout: time.Minute}
+	})
+	var held []net.Conn
+	for i := 0; i < 2; i++ {
+		c, err := net.Dial("tcp", e.addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	// Both slots are taken by connections that say nothing. A real agent cannot get in.
+	cert := e.agent("titanops", "earthworm-agent")
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	s, err := e.dial(e.clientTLS(&cert)).Ingest(ctx)
+	if err == nil {
+		_ = s.Send(reqOf(1, goodEvent()))
+		_, err = s.Recv()
+	}
+	if err == nil {
+		t.Fatal("a third connection got through MaxConnections=2")
+	}
+	// The slots come back when the connections end.
+	for _, c := range held {
+		c.Close()
+	}
+	s2, _ := openStream(t, e.dial(e.clientTLS(&cert)))
+	if resp, err := roundTrip(s2, reqOf(1, goodEvent())); err != nil || resp.Result != agentv1.Result_RESULT_ACCEPTED {
+		t.Fatalf("after the slots were freed: %v %v", resp, err)
+	}
+}
+
+// One module cannot hold more than MaxConnectionsPerIdentity connections, so a single
+// certificate cannot use every connection slot. Another module is not affected.
+func TestMaxConnectionsPerIdentity(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Limits = Limits{MaxConnectionsPerIdentity: 2} })
+	cert := e.agent("titanops", "earthworm-agent")
+	var conns []*grpc.ClientConn
+	for i := 0; i < 2; i++ {
+		conn, err := grpc.NewClient(e.addr, grpc.WithTransportCredentials(credentials.NewTLS(e.clientTLS(&cert))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		s, _ := openStream(t, agentv1.NewAgentChannelServiceClient(conn))
+		if resp, err := roundTrip(s, reqOf(1, goodEvent())); err != nil || resp.Result != agentv1.Result_RESULT_ACCEPTED {
+			t.Fatalf("connection %d: %v %v", i, resp, err)
+		}
+		conns = append(conns, conn)
+	}
+	if err := attempt(t, e.dial(e.clientTLS(&cert))); err == nil {
+		t.Fatal("a third connection of one module was accepted")
+	}
+	if got := e.srv.Stats().ConnectionsRefused; got == 0 {
+		t.Fatal("ConnectionsRefused not counted")
+	}
+	other := e.agent("titanops", "tlapix-agent")
+	if err := attempt(t, e.dial(e.clientTLS(&other))); err != nil {
+		t.Fatalf("another module was affected: %v", err)
+	}
+	// Closing one connection makes room again.
+	conns[0].Close()
+	waitFor(t, "a connection slot", func() bool {
+		return attempt(t, e.dial(e.clientTLS(&cert))) == nil
+	})
+}
+
+// A connection without a stream is closed after the idle timeout, so a certificate holder
+// cannot park connections.
+func TestIdleConnectionIsClosed(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Limits = Limits{IdleTimeout: 300 * time.Millisecond} })
+	cert := e.agent("titanops", "earthworm-agent")
+	s, cancel := openStream(t, e.dial(e.clientTLS(&cert)))
+	if _, err := roundTrip(s, reqOf(1, goodEvent())); err != nil {
+		t.Fatal(err)
+	}
+	open := func() int {
+		e.srv.mu.Lock()
+		defer e.srv.mu.Unlock()
+		return e.srv.connsBy["earthworm"]
+	}
+	if open() != 1 {
+		t.Fatalf("open connections: %d", open())
+	}
+	_ = s.CloseSend()
+	cancel()
+	waitFor(t, "the idle connection to close", func() bool { return open() == 0 })
+}
+
+// A configuration whose rates do not fit the replay cache is logged at start.
+func TestStartLogsRatesThatDoNotFitTheReplayCache(t *testing.T) {
+	e := newEnv(t, func(c *Config) { c.Limits = Limits{IdentityRate: 100} })
+	if !strings.Contains(e.logs.String(), "do not fit the replay cache") {
+		t.Fatalf("no warning:\n%s", e.logs.String())
+	}
+	d := newEnv(t, nil)
+	if strings.Contains(d.logs.String(), "do not fit") {
+		t.Fatalf("warning for the defaults:\n%s", d.logs.String())
 	}
 }

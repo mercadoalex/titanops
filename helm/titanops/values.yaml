@@ -88,10 +88,15 @@ ingest:
     # Limits. Every one has a finite default in the binary. See docs/agent-channel.md.
     limits:
       maxStreamsPerIdentity: 4
-      identityRate: 100      # events per second per module
+      # The sustained rates must fit the replay cache: an accepted event id is remembered for the
+      # 65 minute event window, so identityRate * 3900 must not exceed replayMaxPerIdentity and
+      # globalRate * 3900 must not exceed replayMaxEntries. The core logs a warning when not.
+      identityRate: 16       # events per second per module
       identityBurst: 200
-      globalRate: 500        # events per second, all modules
+      globalRate: 64         # events per second, all modules
       globalBurst: 1000
+      replayMaxPerIdentity: 65536
+      replayMaxEntries: 262144
       maxStreamLifetime: 1h  # a stream and its connection end after this, so certificates and the mapping are re-checked
       idleTimeout: 5m
       queueSize: 1024        # bounded queue to the correlation engine

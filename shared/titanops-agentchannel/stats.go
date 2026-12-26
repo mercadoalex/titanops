@@ -14,6 +14,7 @@ type Stats struct {
 	StreamsTotal       uint64
 	StreamsRefused     uint64 // refused for the stream caps
 	HandshakeFailures  uint64 // TLS handshake failed: no or bad client certificate, TLS < 1.3, not TLS
+	ConnectionsRefused uint64 // refused after the handshake for the per-identity connection cap
 	IdentityRejected   uint64 // certificate verified but not an allowed identity
 	EventsAccepted     uint64
 	EventsRejected     map[string]uint64 // by reason, for example "RATE_LIMITED"
@@ -32,6 +33,7 @@ type Stats struct {
 type counters struct {
 	streamsOpen, streamsTotal, streamsRefused atomic.Int64
 	handshakeFailures, identityRejected       atomic.Uint64
+	connsRefused                              atomic.Uint64
 	accepted, oversize, closedLimit           atomic.Uint64
 	delivered, sinkErrors                     atomic.Uint64
 	reloads, reloadErrors                     atomic.Uint64

@@ -31,7 +31,7 @@ Each step can reject. A failure at the TLS handshake, or in the identity step, e
 
 Rules that follow:
 
-- `ACCEPTED` means the event is in the core's bounded queue. It does not mean the core believed it or did anything about it.
+- `ACCEPTED` means the event is in the core's bounded queue. It does not mean the core believed it or did anything about it. It also does not mean the engine has it yet: if the core stops and the shutdown deadline for the channel (10 s of the 30 s process deadline) ends before the queue is drained, queued events that were answered `ACCEPTED` are lost. After a stream error the agent resends, but an event whose `ACCEPTED` arrived before a forced stop is not resent. The channel gets its own 10 s budget so that one client holding a connection open after the GOAWAY cannot use the whole deadline and leave nothing for the modules and the HTTP server.
 - An event never triggers an action alone. The channel calls `Engine.IngestWire`, never `Engine.Ingest` (which still accepts only `internal` events). Channel events carry `trust_level: channel_authenticated`.
 - **Residual risk, not solved here.** The engine's spoofing guard needs events from at least 2 distinct trusted modules (`MinTrustedModules = 2`). With one identity per module, **two stolen module certificates are enough** to satisfy it. Once an executor exists, that is enough for the engine to recommend and run an action. Today the production executor is `correlation.FailingExecutor`, so no action runs. The ADR 0004 rule that a high-impact action needs a second independent signal and approval (L3) is F4 and is ⚪ planned. The test `TestTwoAuthenticatedModulesSatisfyTheEngineGuard` in `cmd/titanops` pins this behavior. One authenticated module alone cannot trigger an action or form an incident group (`cmd/titanops/ingest_grpc_test.go`).
 
@@ -46,7 +46,7 @@ Source: `proto/titanops/agent/v1/agent.proto`. Generated Go code is in `shared/t
 | Response | `seq` (echo), `result` (`ACCEPTED` or `REJECTED`) and, when rejected, `reason` |
 | Ordering | One response per request, in request order, with the same `seq`. The core does not use `seq` for anything else |
 | Transport | TLS 1.3 only, client certificate required, ALPN `h2`, session tickets off |
-| Reasons | `INVALID_EVENT`, `MALFORMED`, `OUT_OF_WINDOW`, `DUPLICATE`, `RATE_LIMITED`, `OVERLOADED`, `TOO_LARGE`, `UNAVAILABLE` |
+| Reasons | `INVALID_EVENT`, `MALFORMED`, `OUT_OF_WINDOW`, `DUPLICATE`, `RATE_LIMITED`, `OVERLOADED`, `TOO_LARGE`. `UNAVAILABLE` exists in the schema but is reserved: the core never sends it |
 
 What the core does with each event, in order:
 
@@ -95,23 +95,28 @@ Every limit has a finite default in `shared/titanops-agentchannel/limits.go`. Th
 | Limit | Default | Environment variable | Chart value |
 |---|---|---|---|
 | Largest gRPC message | 160 KiB | none | none |
-| Open connections | 256 | none | none |
+| Open connections | 256, counted from the TCP accept, so before the TLS handshake | none | none |
+| Open connections per identity | 8, counted after the handshake. A certificate that maps to no module shares one key | none | none |
+| Idle connection (no stream open) | closed after the idle timeout (5m) | `TITANOPS_INGEST_GRPC_IDLE_TIMEOUT` | `ingest.grpc.limits.idleTimeout` |
 | Open streams, all identities | 128 | none | none |
 | Open streams per identity | 4 | `TITANOPS_INGEST_GRPC_MAX_STREAMS_PER_IDENTITY` | `ingest.grpc.limits.maxStreamsPerIdentity` |
-| Events per second per stream | 50, burst 100 (the core sets it equal to the identity rate and burst) | none | none |
-| Events per second per identity | 100, burst 200 | `TITANOPS_INGEST_GRPC_IDENTITY_RATE`, `_IDENTITY_BURST` | `ingest.grpc.limits.identityRate`, `identityBurst` |
-| Events per second, all identities | 500, burst 1000 | `TITANOPS_INGEST_GRPC_GLOBAL_RATE`, `_GLOBAL_BURST` | `ingest.grpc.limits.globalRate`, `globalBurst` |
+| Events per second per stream | The identity rate and burst (16, burst 200), also when the variables are unset | none | none |
+| Events per second per identity | 16, burst 200 | `TITANOPS_INGEST_GRPC_IDENTITY_RATE`, `_IDENTITY_BURST` | `ingest.grpc.limits.identityRate`, `identityBurst` |
+| Events per second, all identities | 64, burst 1000 | `TITANOPS_INGEST_GRPC_GLOBAL_RATE`, `_GLOBAL_BURST` | `ingest.grpc.limits.globalRate`, `globalBurst` |
 | Stream lifetime | 1h, counted from the **connection** start | `TITANOPS_INGEST_GRPC_MAX_STREAM_LIFETIME` | `ingest.grpc.limits.maxStreamLifetime` |
 | Idle timeout | 5m | `TITANOPS_INGEST_GRPC_IDLE_TIMEOUT` | `ingest.grpc.limits.idleTimeout` |
 | TLS handshake timeout | 10s | none | none |
 | Consecutive rejected events before the stream is closed | 100 | none | none |
 | Queue to the engine | 1024 events, 1 worker | `TITANOPS_INGEST_GRPC_QUEUE_SIZE` | `ingest.grpc.limits.queueSize` |
-| Replay memory | 262144 ids, 65536 per identity | none | none |
+| Replay memory | 262144 ids, 65536 per identity | `TITANOPS_INGEST_GRPC_REPLAY_MAX_ENTRIES`, `_REPLAY_MAX_PER_IDENTITY` | `ingest.grpc.limits.replayMaxEntries`, `replayMaxPerIdentity` |
 | Replay window (TTL of an id) | 65 minutes | none | none |
 | TLS file reload | 1m | `TITANOPS_INGEST_GRPC_RELOAD_INTERVAL` | `ingest.grpc.reloadInterval` |
 
 Notes:
 
+- **Sustained rate and the replay cache.** An accepted event id is remembered for the replay window (65 minutes, 3900 s). A module that sends at rate R fills R x 3900 entries, so the sustained rate must satisfy `identityRate x 3900 <= replayMaxPerIdentity` and `globalRate x 3900 <= replayMaxEntries`. The defaults are chosen to fit: 16/s x 3900 = 62400 of 65536 per module, and 64/s x 3900 = 249600 of 262144 in total. A burst above the sustained rate is fine while it lasts (burst 200). Earlier defaults (100/s and 500/s) did not fit: a module at its limit would fill its share after about 11 minutes and then be refused with `OVERLOADED` for most of an hour, and retries keep the cache full. If you raise a rate, raise the matching cache size (about 150 bytes per entry, to be confirmed with a load test), or lower the rate. The core logs a warning at start when a configuration does not fit. The sizes of the entries (not the rates) are the memory bound: 262144 entries is the cost of the default.
+- A refused event is forgotten again (`OVERLOADED` from a full queue), so the agent can retry it. The bookkeeping for forgotten ids is compacted, so it stays within about twice the live entries.
+- **Connections.** The 256 connection slots are taken when the TCP connection is accepted, before the TLS handshake, so an unauthenticated source that opens 256 connections and renews them every handshake timeout (10 s) can keep agents from connecting. The core has no per-source limit (it does not know the source behind a Service or NAT). The mitigation is the NetworkPolicy (`ingest.grpc.networkPolicy`, off by default, untested) or a network control in front of the port. This is a residual risk, listed in the threat model (D row). After the handshake, one module can hold at most 8 connections and a connection with no stream is closed after the idle timeout, so one valid certificate cannot use every slot or park connections.
 - The core closes a connection at 80 percent of the stream lifetime (gRPC max connection age) so well-behaved clients reconnect before the hard limit.
 - The stream is closed at the client certificate's expiry (`UNAUTHENTICATED` "client certificate expired").
 - The replay window is as long as an event can stay valid: `MaxAge` 1h plus `MaxFutureSkew` 5m = 65 minutes. When the replay memory is full, the core refuses new events with `OVERLOADED` instead of forgetting ids.
@@ -130,7 +135,7 @@ Per-event results (the stream stays open):
 | `RATE_LIMITED` | Stream, identity or global bucket is empty | The agent, later, with backoff |
 | `OVERLOADED` | Queue or replay memory is full | The agent, later, with backoff |
 | `TOO_LARGE` | The event or the CloudEvents JSON is over the size limit | Nobody. Shrink the event |
-| `UNAVAILABLE` | Defined for a shutting-down core. The server does not send it today: it ends the stream with gRPC status `UNAVAILABLE` | The agent, after reconnecting |
+| `UNAVAILABLE` | **Reserved. The core never sends it** (the value stays so that number 8 is not reused). A shutting-down core ends the stream with gRPC status `UNAVAILABLE` instead | n/a |
 
 Stream closes (gRPC status):
 
@@ -239,7 +244,7 @@ func main() {
 }
 ```
 
-`Result.Retryable` is true for `RATE_LIMITED`, `OVERLOADED` and `UNAVAILABLE`.
+`Result.Retryable` is true for `RATE_LIMITED` and `OVERLOADED` (and for the reserved `UNAVAILABLE` reason, which the core never sends). A shutdown or a broken connection is a stream error: reconnect and resend.
 
 ### Note for Rust (tlapix)
 
@@ -342,7 +347,9 @@ The probes use the HTTP port and are not affected. The ingest port has no probe.
 | Client certificate | cert-manager renews the module's Secret. The reference client reads the files at every new connection. Connections are recycled at 80 percent of the stream lifetime (48 minutes by default) and certificates last 24h, so the new one is used well before expiry | No |
 | A bad file | The core keeps the previous configuration and counts a reload error. Look for the log line "TLS reload failed" | No |
 
-**CA rotation, step by step** (overlapping bundle):
+**Automatic CA renewal.** The chart's CA Certificate renews itself (`caRenewBefore`, 720h before the end of `caDuration`). It uses `rotationPolicy: Never`, so a renewed CA keeps its private key and subject: client certificates issued before the renewal still verify against the new CA certificate, and the `ca.crt` that cert-manager copies into the Secrets stays valid for them. With `Always`, the next server certificate renewal would have put only the new CA into `ca.crt` and every client certificate signed by the old key would have been refused until reissued. That follows from how X.509 chains are verified (issuer name and signature key), **it has not been run with a real cert-manager**. Changing the CA key is not automatic. Use the manual procedure below.
+
+**CA rotation, step by step** (overlapping bundle, a new CA key):
 
 1. Create the new CA. Build a bundle with the old and the new CA in `ca.crt` of the core's Secret. The core re-reads it and trusts both for client certificates. Clients verify the server with their own `ca.crt`, so give them the combined bundle as well.
 2. Issue the new server certificate and new client certificates from the new CA. Wait until every module client has reconnected with its new certificate (at most the stream lifetime plus the Secret projection delay).
@@ -413,4 +420,4 @@ At shutdown the core logs the totals of the counters.
 - **Secret projection delay** for rotation (about a minute) is assumed, not measured.
 - **Metrics** are counters in memory with no endpoint.
 
-What is tested (unit and integration tests under `-race`, in `shared/titanops-agentchannel` and `cmd/titanops`): a fake agent without a certificate is rejected at the TLS handshake (the plan's acceptance criterion for F3.8); a certificate from another CA, an expired one and a server-only one are rejected; 16 identity policy cases; module, instance and trust overrides; replay; oversize; flood; rate buckets; full queue without blocking; stream caps, idle and lifetime limits; TLS 1.2, plain TCP and plain gRPC rejected; graceful and forced shutdown; TLS reload including CA added and removed; fail-closed start; a fuzz test of the SAN parser; the reference client; the end-to-end path with the real correlation engine; the chart render. A mutation script (`scripts/mutation-check-agentchannel.py`, not in CI, about 10 minutes) ran 52 mutants of the guards: all were killed except 3 documented equivalents.
+What is tested (unit and integration tests under `-race`, in `shared/titanops-agentchannel` and `cmd/titanops`): a fake agent without a certificate is rejected at the TLS handshake (the plan's acceptance criterion for F3.8); a certificate from another CA, an expired one and a server-only one are rejected; 16 identity policy cases; module, instance and trust overrides; replay; oversize; flood; rate buckets; full queue without blocking; stream caps, idle and lifetime limits; TLS 1.2, plain TCP and plain gRPC rejected; graceful and forced shutdown; TLS reload including CA added and removed; fail-closed start; a fuzz test of the SAN parser; the reference client; the end-to-end path with the real correlation engine; the chart render. A mutation script (`scripts/mutation-check-agentchannel.py`, not in CI, about 10 minutes) ran 59 mutants of the guards: 56 were killed and 3 survive as documented equivalents (`reload-config-used`, `uri-scheme`, `checkwire`). The 11 added after the first review cover the connection caps, the idle connection, the replay cache bookkeeping, the default rates against the replay cache, the stream rate default, the capacity warning, the shutdown budget and the CA rotation policy of the chart.

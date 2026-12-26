@@ -85,6 +85,7 @@ type Server struct {
 	streams     int
 	perIdentity map[string]*bucket
 	openBy      map[string]int
+	connsBy     map[string]int // open connections by module, "" for a certificate that maps to none
 	closed      bool
 	queue       chan queued
 
@@ -116,7 +117,7 @@ func New(cfg Config, sink Sink) (*Server, error) {
 	s := &Server{
 		policy: cfg.Policy, lim: lim, opts: cfg.Events, sink: sink, tls: src,
 		log: cfg.Logger, now: cfg.Now,
-		perIdentity: map[string]*bucket{}, openBy: map[string]int{},
+		perIdentity: map[string]*bucket{}, openBy: map[string]int{}, connsBy: map[string]int{},
 		queue: make(chan queued, lim.QueueSize),
 		quit:  make(chan struct{}), bgDone: make(chan struct{}),
 	}
@@ -136,6 +137,9 @@ func New(cfg Config, sink Sink) (*Server, error) {
 	// An event time in [now-maxAge, now+skew] is accepted, so an id can be seen again until
 	// event time + maxAge, at most maxAge + skew from now.
 	s.replay = newReplayCache(maxAge+skew, lim.ReplayMaxEntries, lim.ReplayMaxPerIdentity)
+	if w := lim.ReplayCapacityWarning(maxAge + skew); w != "" {
+		s.log.Warn("agent channel: the rate limits do not fit the replay cache, " + w)
+	}
 	s.global = newBucket(lim.GlobalRate, lim.GlobalBurst, s.now())
 	s.workCtx, s.workCancel = context.WithCancel(context.Background())
 
@@ -151,6 +155,9 @@ func New(cfg Config, sink Sink) (*Server, error) {
 		grpc.StatsHandler(connStart{s}),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			// gRPC adds up to 10% of jitter. Recycle the connection before the lifetime ends.
+			// A connection without an open stream is closed after the idle timeout, so a
+			// certificate holder cannot park connections (the cap counts them).
+			MaxConnectionIdle:     lim.IdleTimeout,
 			MaxConnectionAge:      lim.MaxStreamLifetime / 10 * 8,
 			MaxConnectionAgeGrace: 30 * time.Second,
 			Time:                  time.Minute,
@@ -251,7 +258,7 @@ func (s *Server) Stats() Stats {
 	st := Stats{
 		StreamsOpen: s.stats.streamsOpen.Load(), StreamsTotal: uint64(s.stats.streamsTotal.Load()),
 		StreamsRefused: uint64(s.stats.streamsRefused.Load()), HandshakeFailures: s.stats.handshakeFailures.Load(),
-		IdentityRejected: s.stats.identityRejected.Load(), EventsAccepted: s.stats.accepted.Load(),
+		ConnectionsRefused: s.stats.connsRefused.Load(), IdentityRejected: s.stats.identityRejected.Load(), EventsAccepted: s.stats.accepted.Load(),
 		EventsRejected: map[string]uint64{}, AcceptedByModule: s.stats.byModule.snapshot(),
 		OversizeMessages: s.stats.oversize.Load(), StreamsClosedLimit: s.stats.closedLimit.Load(),
 		DeliveredToEngine: s.stats.delivered.Load(), SinkErrors: s.stats.sinkErrors.Load(),
@@ -316,8 +323,61 @@ func (c *auditCreds) ServerHandshake(conn net.Conn) (net.Conn, credentials.AuthI
 		c.s.stats.handshakeFailures.Add(1)
 		c.s.log.Warn("agent channel: authentication failed at the TLS handshake",
 			"peer", conn.RemoteAddr().String(), "class", handshakeClass(err))
+		return nc, ai, err
 	}
-	return nc, ai, err
+	// The certificate is verified. Count the connection against its module.
+	release, ok := c.s.acquireConn(connModule(c.s.policy, ai))
+	if !ok {
+		c.s.stats.connsRefused.Add(1)
+		c.s.log.Warn("agent channel: connection refused, too many open connections for one identity",
+			"peer", conn.RemoteAddr().String())
+		_ = nc.Close()
+		return nil, nil, errors.New("too many connections for this identity")
+	}
+	return &countedConn{Conn: nc, release: release}, ai, nil
+}
+
+// connModule returns the module a verified connection maps to, or "" if its certificate maps
+// to none (those share one key, so they are capped too).
+func connModule(policy IdentityPolicy, ai credentials.AuthInfo) string {
+	ti, ok := ai.(credentials.TLSInfo)
+	if !ok || len(ti.State.VerifiedChains) == 0 || len(ti.State.VerifiedChains[0]) == 0 {
+		return ""
+	}
+	p, err := policy.FromCertificate(ti.State.VerifiedChains[0][0])
+	if err != nil {
+		return ""
+	}
+	return p.Module
+}
+
+func (s *Server) acquireConn(module string) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.connsBy[module] >= s.lim.MaxConnectionsPerIdentity {
+		return nil, false
+	}
+	s.connsBy[module]++
+	return func() {
+		s.mu.Lock()
+		if s.connsBy[module]--; s.connsBy[module] <= 0 {
+			delete(s.connsBy, module)
+		}
+		s.mu.Unlock()
+	}, true
+}
+
+// countedConn releases its per-identity connection slot once, when the connection closes.
+type countedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *countedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }
 
 func (c *auditCreds) Clone() credentials.TransportCredentials {
