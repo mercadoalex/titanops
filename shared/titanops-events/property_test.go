@@ -10,6 +10,15 @@ import (
 	"pgregory.net/rapid"
 )
 
+// genKey draws a label or attribute key that the validator is meant to accept. It filters
+// with the production secretKey screen, so the generator follows the production rule and
+// never produces credential-like keys such as "key" or "token". Rejection of those keys is
+// covered by TestSecretKeys and TestGeneratorKeysExcludeCredentialLikeKeys.
+func genKey(prefix, pattern string) *rapid.Generator[string] {
+	return rapid.Map(rapid.StringMatching(pattern), func(s string) string { return prefix + s }).
+		Filter(func(k string) bool { return !secretKey(k) })
+}
+
 func genEvent() *rapid.Generator[Event] {
 	return rapid.Custom(func(t *rapid.T) Event {
 		str := func(label, pattern string) string { return rapid.StringMatching(pattern).Draw(t, label) }
@@ -34,7 +43,7 @@ func genEvent() *rapid.Generator[Event] {
 				ev.Attributes = map[string]string{}
 			}
 			for j := 0; j < na; j++ {
-				ev.Attributes["k"+str("ak", `[a-z0-9_]{0,10}`)] = str("av", `[A-Za-z0-9 ._-]{0,40}`)
+				ev.Attributes[genKey("k", `[a-z0-9_]{0,10}`).Draw(t, "ak")] = str("av", `[A-Za-z0-9 ._-]{0,40}`)
 			}
 			e.Evidence = append(e.Evidence, ev)
 		}
@@ -43,9 +52,33 @@ func genEvent() *rapid.Generator[Event] {
 			e.Labels = map[string]string{}
 		}
 		for j := 0; j < nl; j++ {
-			e.Labels["l"+str("lk", `[a-z0-9]{0,10}`)] = str("lv", `[A-Za-z0-9]{0,20}`)
+			e.Labels[genKey("l", `[a-z0-9]{0,10}`).Draw(t, "lk")] = str("lv", `[A-Za-z0-9]{0,20}`)
 		}
 		return e
+	})
+}
+
+// The generator must never rely on luck to avoid credential-like keys, and the screen must
+// still reject them: a key built by the old generator ("k" + "ey") is rejected by Validate.
+func TestGeneratorKeysExcludeCredentialLikeKeys(t *testing.T) {
+	for _, k := range []string{"key", "token", "auth", "pwd", "cookie", "bearer", "secret", "password", "creds", "jwt", "sshkey", "api_key"} {
+		e := validEvent()
+		e.Evidence[0].Attributes[k] = "v"
+		if codes(Validate(e, opts()))["evidence[0].attributes."+k] != CodePossibleSecret {
+			t.Errorf("attribute key %q was not rejected as possible_secret", k)
+		}
+		e = validEvent()
+		e.Labels[k] = "v"
+		if codes(Validate(e, opts()))["labels."+k] != CodePossibleSecret {
+			t.Errorf("label key %q was not rejected as possible_secret", k)
+		}
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		for _, k := range []string{genKey("k", `[a-z0-9_]{0,10}`).Draw(t, "ak"), genKey("l", `[a-z0-9]{0,10}`).Draw(t, "lk")} {
+			if secretKey(k) {
+				t.Fatalf("generator produced credential-like key %q", k)
+			}
+		}
 	})
 }
 
