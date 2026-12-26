@@ -40,6 +40,7 @@ Start here. Each document has one job.
 |---|---|
 | [gateway-auth.md](gateway-auth.md) | Gateway authentication and tokens |
 | [chart-rbac.md](chart-rbac.md) | Helm chart RBAC and its CI check |
+| [agent-channel.md](agent-channel.md) | The agent channel to the core (gRPC with mutual TLS): protocol, identity, limits, client contract, operation, what is not proven |
 | [configuration.md](configuration.md) | Environment variables of the core binary, defaults and chart values |
 | [safety-defaults.md](safety-defaults.md) | Observe-by-default and guardrails |
 | [export-sinks.md](export-sinks.md) | Exporters, network rules, conformance suite |
