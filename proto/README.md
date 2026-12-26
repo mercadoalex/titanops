@@ -38,6 +38,20 @@ lacks the `schema_version` field (the PR that introduced this contract replaced 
 `--check` runs in CI (`events-codegen` job in `.github/workflows/ci.yml`). The `protoc-gen-go` version must match
 `google.golang.org/protobuf` in `shared/titanops-events/go.mod`.
 
+## Agent channel schema
+
+`titanops/agent/v1/agent.proto` defines `AgentChannelService.Ingest`, the stream that node agents and sibling modules use to send events to the core (F3.8, 🟡 Built, not run in a cluster). It imports the event schema above. The generated Go code is in [`shared/titanops-agentchannel/gen`](../shared/titanops-agentchannel/gen). Protocol, identity and limits: [docs/agent-channel.md](../docs/agent-channel.md).
+
+Tools: the ones above plus the gRPC plugin, which must be `v1.5.1`:
+
+```bash
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+scripts/gen-agentchannel.sh           # regenerate shared/titanops-agentchannel/gen
+scripts/gen-agentchannel.sh --check   # fail if the committed generated code differs
+```
+
+`--check` runs in CI (job `events-codegen`). The same evolution rules apply, with the package `titanops.agent.v1`.
+
 ## Evolution rules
 
 1. Never remove or renumber a field. Use `reserved`.

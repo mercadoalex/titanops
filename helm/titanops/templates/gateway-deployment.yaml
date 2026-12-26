@@ -26,6 +26,11 @@ spec:
             - name: http
               containerPort: {{ .Values.gateway.port }}
               protocol: TCP
+            {{- if (include "titanops.ingestEnabled" .) }}
+            - name: ingest-grpc
+              containerPort: {{ .Values.ingest.grpc.port }}
+              protocol: TCP
+            {{- end }}
           env:
             - name: TITANOPS_CLUSTER_NAME
               valueFrom:
@@ -100,6 +105,47 @@ spec:
             {{- end }}
             - name: TITANOPS_GATEWAY_PORT
               value: {{ .Values.gateway.port | quote }}
+            {{- if (include "titanops.ingestEnabled" .) }}
+            {{- with .Values.ingest.grpc }}
+            # Agent channel (F3.8). The binary refuses to start if any of these is missing or invalid.
+            - name: TITANOPS_INGEST_GRPC_ENABLED
+              value: "true"
+            - name: TITANOPS_INGEST_GRPC_ADDR
+              value: {{ printf ":%v" .port | quote }}
+            - name: TITANOPS_INGEST_GRPC_CERT_FILE
+              value: /etc/titanops/ingest-tls/tls.crt
+            - name: TITANOPS_INGEST_GRPC_KEY_FILE
+              value: /etc/titanops/ingest-tls/tls.key
+            - name: TITANOPS_INGEST_GRPC_CLIENT_CA_FILE
+              value: /etc/titanops/ingest-tls/ca.crt
+            - name: TITANOPS_INGEST_GRPC_TRUST_DOMAIN
+              value: {{ required "ingest.grpc.trustDomain is required when ingest.grpc.enabled" .trustDomain | quote }}
+            - name: TITANOPS_INGEST_GRPC_IDENTITIES
+              value: {{ include "titanops.ingestIdentities" $ | quote }}
+            - name: TITANOPS_INGEST_GRPC_RELOAD_INTERVAL
+              value: {{ .reloadInterval | quote }}
+            - name: TITANOPS_INGEST_GRPC_MAX_STREAMS_PER_IDENTITY
+              value: {{ .limits.maxStreamsPerIdentity | quote }}
+            - name: TITANOPS_INGEST_GRPC_IDENTITY_RATE
+              value: {{ .limits.identityRate | quote }}
+            - name: TITANOPS_INGEST_GRPC_IDENTITY_BURST
+              value: {{ .limits.identityBurst | quote }}
+            - name: TITANOPS_INGEST_GRPC_GLOBAL_RATE
+              value: {{ .limits.globalRate | quote }}
+            - name: TITANOPS_INGEST_GRPC_GLOBAL_BURST
+              value: {{ .limits.globalBurst | quote }}
+            - name: TITANOPS_INGEST_GRPC_MAX_STREAM_LIFETIME
+              value: {{ .limits.maxStreamLifetime | quote }}
+            - name: TITANOPS_INGEST_GRPC_IDLE_TIMEOUT
+              value: {{ .limits.idleTimeout | quote }}
+            - name: TITANOPS_INGEST_GRPC_QUEUE_SIZE
+              value: {{ .limits.queueSize | quote }}
+            - name: TITANOPS_INGEST_GRPC_REPLAY_MAX_ENTRIES
+              value: {{ .limits.replayMaxEntries | quote }}
+            - name: TITANOPS_INGEST_GRPC_REPLAY_MAX_PER_IDENTITY
+              value: {{ .limits.replayMaxPerIdentity | quote }}
+            {{- end }}
+            {{- end }}
           livenessProbe:
             {{- if .Values.gateway.tls.clientCAKey }}
             # kubelet cannot present a client certificate, so with mTLS only the port is checked.
@@ -130,7 +176,7 @@ spec:
             {{- end }}
             initialDelaySeconds: 5
             periodSeconds: 10
-          {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret }}
+          {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret (include "titanops.ingestEnabled" .) }}
           volumeMounts:
             {{- if .Values.gateway.auth.existingSecret }}
             - name: gateway-auth
@@ -142,10 +188,15 @@ spec:
               mountPath: /etc/titanops/gateway-tls
               readOnly: true
             {{- end }}
+            {{- if (include "titanops.ingestEnabled" .) }}
+            - name: ingest-tls
+              mountPath: /etc/titanops/ingest-tls
+              readOnly: true
+            {{- end }}
           {{- end }}
           resources:
             {{- toYaml .Values.gateway.resources | nindent 12 }}
-      {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret }}
+      {{- if or .Values.gateway.auth.existingSecret .Values.gateway.tls.existingSecret (include "titanops.ingestEnabled" .) }}
       volumes:
         {{- if .Values.gateway.auth.existingSecret }}
         - name: gateway-auth
@@ -157,6 +208,12 @@ spec:
         - name: gateway-tls
           secret:
             secretName: {{ .Values.gateway.tls.existingSecret }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if (include "titanops.ingestEnabled" .) }}
+        - name: ingest-tls
+          secret:
+            secretName: {{ include "titanops.ingestTLSSecret" . }}
             defaultMode: 0440
         {{- end }}
       {{- end }}

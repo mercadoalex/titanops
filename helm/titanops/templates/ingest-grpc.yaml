@@ -1,0 +1,173 @@
+{{- if (include "titanops.ingestEnabled" .) }}
+{{- $g := .Values.ingest.grpc }}
+{{- $ns := include "titanops.namespace" . }}
+{{- /* Fails the render early if the TLS source or the identity mapping is missing. */ -}}
+{{- $_ := include "titanops.ingestTLSSecret" . }}
+{{- $_ = include "titanops.ingestIdentities" . }}
+{{- $_ = required "ingest.grpc.trustDomain is required when ingest.grpc.enabled" $g.trustDomain }}
+# Agent channel (F3.8): ClusterIP Service for the core's gRPC port. It is never exposed outside the
+# cluster by this chart. Mutual TLS is enforced by the core itself, not by this Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "titanops.ingestServiceName" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.componentLabels" (dict "component" "gateway" "context" .) | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ $g.port }}
+      targetPort: ingest-grpc
+      protocol: TCP
+      name: ingest-grpc
+  selector:
+    {{- include "titanops.componentSelectorLabels" (dict "component" "gateway" "context" .) | nindent 4 }}
+{{- if $g.certManager.enabled }}
+---
+# Bootstrap issuer. It signs only the CA certificate below.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "titanops.fullname" . }}-ingest-bootstrap
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+# The CA of this installation. Its private key stays in the Secret named below. Agent client
+# certificates and the core's server certificate are signed by it (ADR 0004, option A).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "titanops.fullname" . }}-ingest-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+spec:
+  isCA: true
+  commonName: {{ include "titanops.fullname" . }}-ingest-ca
+  secretName: {{ include "titanops.fullname" . }}-ingest-ca
+  duration: {{ $g.certManager.caDuration }}
+  renewBefore: {{ $g.certManager.caRenewBefore }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    # Never, not Always: a renewed CA keeps its key, so client certificates issued before the
+    # renewal still verify against the new CA certificate. With Always, the server Secret's
+    # ca.crt would hold only the new CA after the next server renewal and every client
+    # certificate signed by the old one would be refused until it was reissued. Replacing the
+    # CA key is a manual, overlapping change (docs/agent-channel.md, "Rotating the CA").
+    rotationPolicy: Never
+  issuerRef:
+    name: {{ include "titanops.fullname" . }}-ingest-bootstrap
+    kind: Issuer
+    group: cert-manager.io
+---
+# The issuer of the agent channel. Whoever can create a Certificate that references it can mint
+# any identity the core's mapping allows. See docs/agent-channel.md.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ include "titanops.fullname" . }}-ingest-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: {{ include "titanops.fullname" . }}-ingest-ca
+---
+# The core's server certificate. The Secret gets tls.crt, tls.key and ca.crt. The core re-reads
+# these files, so a renewed certificate needs no restart (ingest.grpc.reloadInterval).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "titanops.fullname" . }}-ingest-server
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "titanops.ingestTLSSecret" . }}
+  duration: {{ $g.certManager.serverDuration }}
+  renewBefore: {{ $g.certManager.serverRenewBefore }}
+  dnsNames:
+    - {{ include "titanops.ingestServiceName" . }}
+    - {{ include "titanops.ingestServiceName" . }}.{{ $ns }}
+    - {{ include "titanops.ingestServiceName" . }}.{{ $ns }}.svc
+    - {{ include "titanops.ingestServiceName" . }}.{{ $ns }}.svc.cluster.local
+  usages:
+    - digital signature
+    - key encipherment
+    - server auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ include "titanops.fullname" . }}-ingest-ca
+    kind: Issuer
+    group: cert-manager.io
+{{- range $g.certManager.clientCertificates }}
+---
+# Client certificate of one module agent. The identity is the single URI SAN. Nothing else
+# (no DNS name, no e-mail, no IP) is put in it, because the core refuses certificates that carry
+# other SAN types. The namespace in the URI is the release namespace, where this object lives.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ required "ingest.grpc.certManager.clientCertificates[].name is required" .name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" $ | nindent 4 }}
+spec:
+  secretName: {{ required "ingest.grpc.certManager.clientCertificates[].secretName is required" .secretName }}
+  duration: {{ $g.certManager.clientDuration }}
+  renewBefore: {{ $g.certManager.clientRenewBefore }}
+  uris:
+    - {{ printf "spiffe://%s/ns/%s/sa/%s" $g.trustDomain $ns (required "ingest.grpc.certManager.clientCertificates[].serviceAccount is required" .serviceAccount) | quote }}
+  usages:
+    - digital signature
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ include "titanops.fullname" $ }}-ingest-ca
+    kind: Issuer
+    group: cert-manager.io
+{{- end }}
+{{- end }}
+{{- if $g.networkPolicy.enabled }}
+{{- if not $g.networkPolicy.from }}
+{{- fail "ingest.grpc.networkPolicy.from must list the pods allowed to connect (an empty list would block every agent)" }}
+{{- end }}
+---
+# Limits who can reach the ingest port. A pod selected by any NetworkPolicy with Ingress is
+# denied every ingress that no policy allows, so the gateway HTTP port is allowed from every
+# source here, which is what it was without the policy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "titanops.fullname" . }}-ingest
+  namespace: {{ $ns }}
+  labels:
+    {{- include "titanops.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "titanops.componentSelectorLabels" (dict "component" "gateway" "context" .) | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: {{ .Values.gateway.port }}
+          protocol: TCP
+    - from:
+        {{- toYaml $g.networkPolicy.from | nindent 8 }}
+      ports:
+        - port: {{ $g.port }}
+          protocol: TCP
+{{- end }}
+{{- end }}
