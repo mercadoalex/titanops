@@ -1,0 +1,89 @@
+// TitanOps agent channel, version 1.
+//
+// The channel that node agents and sibling modules use to send events to the core. It is
+// served over gRPC with mutual TLS (docs/adr/0004-core-topology.md, docs/agent-channel.md).
+//
+// Rules for this schema:
+//   - The sender never says who it is. The core derives the module from the client
+//     certificate and overwrites source.module, source.instance and trust_level of every
+//     event. Whatever the event body claims on those fields is ignored.
+//   - Every event is untrusted input. An authenticated channel does not make the content true.
+//   - A rejection carries a stable reason code and never echoes the rejected value.
+//   - Do not remove or renumber fields. Use `reserved`. A breaking change gets a new package
+//     (titanops.agent.v2).
+syntax = "proto3";
+
+package titanops.agent.v1;
+
+import "titanops/events/v1/events.proto";
+
+option go_package = "github.com/mercadoalex/titanops/shared/titanops-agentchannel/gen/titanops/agent/v1;agentv1";
+
+// AgentChannelService is the agent to core service.
+service AgentChannelService {
+  // Ingest is a bidirectional stream. The agent sends events, and the core answers every
+  // request with one response that has the same seq, in order. A response means the core
+  // accepted the event into its bounded queue or rejected it. It does not mean the event
+  // was believed or that anything was done about it.
+  //
+  // The core closes the stream with a gRPC status when the identity is not allowed
+  // (PERMISSION_DENIED), a limit is hit (RESOURCE_EXHAUSTED), the stream is too old, idle or
+  // the certificate expired (DEADLINE_EXCEEDED or UNAUTHENTICATED), or the core stops
+  // (UNAVAILABLE). The agent reconnects with its current certificate.
+  rpc Ingest(stream IngestRequest) returns (stream IngestResponse);
+}
+
+// IngestRequest carries one event.
+message IngestRequest {
+  // seq is chosen by the agent and echoed in the response. It lets the agent match answers.
+  // The core does not use it for anything else.
+  uint64 seq = 1;
+
+  // The event, in exactly one form. A request with none or both is rejected.
+  oneof payload {
+    // The event in the v1 protobuf schema.
+    titanops.events.v1.Event event = 2;
+    // The event as a structured-mode CloudEvents JSON document (ADR 0001), at most 64 KiB.
+    bytes cloud_event_json = 3;
+  }
+}
+
+// Result is the outcome for one event.
+enum Result {
+  RESULT_UNSPECIFIED = 0;
+  // The event was queued for the correlation engine.
+  RESULT_ACCEPTED = 1;
+  // The event was not queued. See reason.
+  RESULT_REJECTED = 2;
+}
+
+// RejectReason is a stable code. The agent may retry only RATE_LIMITED, OVERLOADED and
+// UNAVAILABLE, later. A retry of the same event id after ACCEPTED is a DUPLICATE.
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  // The event does not match the v1 contract (shape, limits, secrets, unknown values).
+  REJECT_REASON_INVALID_EVENT = 1;
+  // The payload is empty, has both forms, or could not be decoded.
+  REJECT_REASON_MALFORMED = 2;
+  // The event time is outside the accepted window (too old or too far ahead).
+  REJECT_REASON_OUT_OF_WINDOW = 3;
+  // The event id was already accepted from this identity within the replay window.
+  REJECT_REASON_DUPLICATE = 4;
+  // The identity or the whole core is over its event rate.
+  REJECT_REASON_RATE_LIMITED = 5;
+  // The core queue or its duplicate-tracking memory is full.
+  REJECT_REASON_OVERLOADED = 6;
+  // The event is larger than the limit.
+  REJECT_REASON_TOO_LARGE = 7;
+  // The core is shutting down.
+  REJECT_REASON_UNAVAILABLE = 8;
+}
+
+// IngestResponse answers one IngestRequest.
+message IngestResponse {
+  // seq of the request this answers.
+  uint64 seq = 1;
+  Result result = 2;
+  // reason is set when result is RESULT_REJECTED.
+  RejectReason reason = 3;
+}
