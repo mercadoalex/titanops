@@ -142,3 +142,51 @@ Namespace for deployment.
 {{- define "titanops.namespace" -}}
 {{- default .Release.Namespace .Values.namespaceOverride }}
 {{- end }}
+
+{{/*
+True when the agent channel is enabled.
+*/}}
+{{- define "titanops.ingestEnabled" -}}
+{{- if and .Values.gateway.enabled .Values.ingest.grpc.enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Name of the Secret that holds the agent channel server certificate, key and client CA bundle.
+Fails the render if the choice is not exactly one of certManager.enabled or tls.existingSecret.
+*/}}
+{{- define "titanops.ingestTLSSecret" -}}
+{{- $g := .Values.ingest.grpc -}}
+{{- if and $g.certManager.enabled $g.tls.existingSecret -}}
+{{- fail "ingest.grpc: set either certManager.enabled or tls.existingSecret, not both" -}}
+{{- else if $g.certManager.enabled -}}
+{{- printf "%s-ingest-tls" (include "titanops.fullname" .) -}}
+{{- else if $g.tls.existingSecret -}}
+{{- $g.tls.existingSecret -}}
+{{- else -}}
+{{- fail "ingest.grpc.enabled needs ingest.grpc.certManager.enabled=true or ingest.grpc.tls.existingSecret (the channel never runs without mutual TLS)" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The identity mapping as the binary reads it: namespace/serviceaccount=module,...
+Fails the render when it is empty.
+*/}}
+{{- define "titanops.ingestIdentities" -}}
+{{- $items := list -}}
+{{- range .Values.ingest.grpc.identities -}}
+{{- $items = append $items (printf "%s/%s=%s" (required "ingest.grpc.identities[].namespace is required" .namespace) (required "ingest.grpc.identities[].serviceAccount is required" .serviceAccount) (required "ingest.grpc.identities[].module is required" .module)) -}}
+{{- end -}}
+{{- if not $items -}}
+{{- fail "ingest.grpc.enabled needs at least one entry in ingest.grpc.identities (there is no default identity)" -}}
+{{- end -}}
+{{- join "," $items -}}
+{{- end }}
+
+{{/*
+Name of the agent channel Service.
+*/}}
+{{- define "titanops.ingestServiceName" -}}
+{{- printf "%s-ingest" (include "titanops.fullname" .) -}}
+{{- end }}

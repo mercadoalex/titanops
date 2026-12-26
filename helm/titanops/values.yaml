@@ -58,6 +58,74 @@ correlation:
   confidenceThreshold: 80   # 1 to 100
   interval: 5s              # how often the engine correlates ingested events (1s or more)
 
+# Agent channel: gRPC with mutual TLS from node agents and sibling modules to the core
+# (F3.8, docs/agent-channel.md, ADR 0004). OFF by default. When it is on, the core accepts events
+# only from clients that present a certificate signed by the CA below, with exactly one URI SAN
+# spiffe://<trustDomain>/ns/<namespace>/sa/<serviceaccount> that is listed in `identities`. The
+# module name of every event comes from that mapping, never from the event. The Service is
+# ClusterIP only. Plain (non-TLS) gRPC does not exist. Status: built and tested without a cluster.
+ingest:
+  grpc:
+    enabled: false
+    port: 9443
+    # Required when enabled. Must be the same trust domain as in the client certificates
+    # (a DNS-style name, for example "cluster-a.titanops.local").
+    trustDomain: ""
+    # Required when enabled. One entry per module, one identity per module (ADR 0004). The
+    # names "correlation" and "titanops" are reserved and refused.
+    #   - namespace: titanops
+    #     serviceAccount: earthworm-agent
+    #     module: earthworm
+    identities: []
+    # Server certificate, key and the CA bundle that signs client certificates. Either set
+    # certManager.enabled=true (the chart creates a CA and the server certificate), or give a
+    # Secret with the keys tls.crt, tls.key and ca.crt that you manage. Exactly one of the two.
+    tls:
+      existingSecret: ""
+    # How often the core re-reads the three files (the kubelet updates a mounted Secret within
+    # about a minute). A change applies to new connections. Open streams end at maxStreamLifetime.
+    reloadInterval: 1m
+    # Limits. Every one has a finite default in the binary. See docs/agent-channel.md.
+    limits:
+      maxStreamsPerIdentity: 4
+      identityRate: 100      # events per second per module
+      identityBurst: 200
+      globalRate: 500        # events per second, all modules
+      globalBurst: 1000
+      maxStreamLifetime: 1h  # a stream and its connection end after this, so certificates and the mapping are re-checked
+      idleTimeout: 5m
+      queueSize: 1024        # bounded queue to the correlation engine
+    # cert-manager objects (needs the cert-manager CRDs in the cluster; `helm lint` and
+    # `helm template` do not). The chart creates a self-signed bootstrap Issuer, a CA
+    # Certificate, a CA Issuer and the core's server Certificate. Module client certificates are
+    # requested from the CA Issuer. Whoever can create a Certificate that references this Issuer
+    # can mint any identity, so limit that permission (docs/agent-channel.md, "Who can mint an identity").
+    certManager:
+      enabled: false
+      serverDuration: 720h
+      serverRenewBefore: 240h
+      caDuration: 8760h
+      caRenewBefore: 720h
+      # Optional client certificates the chart requests for modules that run in the release
+      # namespace. Each gets Secret <secretName> with tls.crt, tls.key and ca.crt.
+      #   - name: earthworm-agent          # Certificate name
+      #     serviceAccount: earthworm-agent
+      #     secretName: earthworm-agent-ingest-tls
+      clientCertificates: []
+      clientDuration: 24h
+      clientRenewBefore: 8h
+    # Optional NetworkPolicy that limits who can reach the ingest port. OFF by default because it
+    # needs a CNI that enforces policies and the labels of your module pods. `from` is a list of
+    # NetworkPolicyPeer entries and is required when this is enabled (an empty list would block
+    # every client). The gateway HTTP port stays open to every source, as without the policy.
+    # The probes are not affected: the kubelet reaches the gateway HTTP port, not the ingest port.
+    networkPolicy:
+      enabled: false
+      from: []
+      #   - podSelector:
+      #       matchLabels:
+      #         titanops.io/ingest-client: "true"
+
 # API gateway configuration
 gateway:
   enabled: true
