@@ -129,7 +129,7 @@ exist yet.**
 
 ## 3. Trust boundaries and agent identity
 
-Decided in [ADR 0004](adr/0004-core-topology.md): gRPC with mutual TLS, certificates from cert-manager, identities shaped like SPIFFE IDs.
+Decided in [ADR 0004](adr/0004-core-topology.md): gRPC with mutual TLS, certificates from cert-manager, identities shaped like SPIFFE IDs. The ingest endpoint and a reference Go client are built (🟡, branch `feat/f3-8-agent-channel`, not merged, not run in a cluster, off by default). The sibling module clients are not built. Details, limits and what is not proven: [agent-channel](agent-channel.md).
 
 ```mermaid
 flowchart LR

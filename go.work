@@ -1,4 +1,4 @@
-go 1.22.0
+go 1.26.0
 
 use (
 	./cmd/titanops
@@ -9,6 +9,7 @@ use (
 	./modules/earthworm
 	./modules/ebeecontrol
 	./modules/ollinai
+	./shared/titanops-agentchannel
 	./shared/titanops-ai
 	./shared/titanops-config
 	./shared/titanops-context

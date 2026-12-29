@@ -20,7 +20,7 @@ Nada se considera "producción" hasta que cumpla **todo** esto. Es una lista de 
 
 | # | Requisito | Hoy |
 |---|---|---|
-| G1 | Todo endpoint (HTTP, WebSocket, gRPC) autentica, o está documentado como público y sin datos | Parcial: earthworm (#7, #8), tlapix (#3) y quack `/decisions` (#3) ya autentican. Faltan NATS y gRPC del chart |
+| G1 | Todo endpoint (HTTP, WebSocket, gRPC) autentica, o está documentado como público y sin datos | Parcial: earthworm (#7, #8), tlapix (#3) y quack `/decisions` (#3) ya autentican. Faltan NATS y gRPC del chart. El canal de agentes con mTLS está construido en la rama de F3.8 (🟡, sin merge, sin clúster) |
 | G2 | Autorización por rol y por acción, con mínimos privilegios | Parcial: gateway tiene `viewer` y `operator` |
 | G3 | TLS en todo tráfico que lleve credenciales o datos operativos | Falla: gateway en HTTP plano |
 | G4 | RBAC de Kubernetes mínimo, verificado en CI | **Hecho en titanops** (PR #26). Falta en quack, earthworm |
@@ -118,7 +118,7 @@ Objetivo: un evento entra por una punta y sale por la otra, sin partes simuladas
 | F3.5 | Backends de exportación reales en `main.go` (los de PR #18/#19) con configuración y secretos por referencia | El receptor de prueba verifica la firma CloudEvents | M |
 | F3.6 | PostgreSQL: incidentes, acciones, aprobaciones, auditoría. Migraciones | Reiniciar el pod no pierde datos. Dos réplicas lo comparten (o una sola activa con elección de líder) | L |
 | F3.7 | Auditoría encadenada por hash y exportable | La verificación detecta una fila alterada | M |
-| F3.8 | Canal de agentes hacia el núcleo (gRPC con mTLS y el campo `module` fijado por identidad) | Un agente falso sin certificado es rechazado | L |
+| F3.8 | Canal de agentes hacia el núcleo (gRPC con mTLS y el campo `module` fijado por identidad). **Hecho en parte (🟡, rama `feat/f3-8-agent-channel`, sin push, sin ejecutar en un clúster):** servicio `AgentChannelService.Ingest` (módulo nuevo `shared/titanops-agentchannel`, esquema `proto/titanops/agent/v1/agent.proto`), TLS 1.3 con certificado de cliente obligatorio, una identidad por módulo (un solo URI SAN `spiffe://<dominio>/ns/<namespace>/sa/<serviceaccount>`), el `module` sale del certificado, ventana de repetición (65 min), límites de tasa, flujos y tamaño, y cola acotada hacia `Engine.IngestWire`. Apagado por defecto y falla cerrado. El chart agrega Service, objetos de cert-manager opcionales (renderizados, no aplicados) y una NetworkPolicy opcional, sin Role. Pruebas unitarias y de integración con `-race` (agente falso sin certificado rechazado en el handshake), fuzz del SAN y 59 mutantes (56 eliminados, 3 equivalentes documentados). El dueño aceptó dos valores provisionales: certificados de cert-manager con una CA local del clúster, y alcance servidor primero con los clientes de los hermanos en PRs posteriores más un cliente de referencia en Go (decisión A20). **Falta:** clientes en los repos hermanos (tlapix, quack, earthworm y db-sensor-operator), ejecución en un clúster con cert-manager real (los YAML no se validaron contra los CRD), prueba de carga, endpoint de métricas (F3.5) y segunda señal más aprobación (F4): dos certificados de módulo robados bastan para pasar la guarda del motor (`MinTrustedModules = 2`), y hoy nada actúa porque el ejecutor de producción falla toda acción. Detalle: [agent-channel](agent-channel.md) | Un agente falso sin certificado es rechazado (🟡 prueba de integración, no un clúster) | L |
 | F3.9 | Correcciones del kernel: candados, límites de goroutines con `recover`, suscripciones que se liberan, reinicio de módulos fallidos | Pruebas con `-race` y de inyección de pánico | M |
 | F3.10 | **Prueba de punta a punta:** evento falso de módulo → incidente → API → aprobación → ejecutor de prueba → evento firmado recibido → auditoría verificada | Pasa en CI | M |
 
@@ -198,7 +198,7 @@ sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de f
 | Aprobación humana con caducidad | G10 | F4 |
 | Reversa de acciones | G11 | F4 |
 | Auditoría con cadena de hashes | G8 | F3.7 |
-| Canal autenticado agente → núcleo | G1 | F3.8 |
+| Canal autenticado agente → núcleo | G1 | F3.8 (🟡 construido en rama, sin clúster, ver [agent-channel](agent-channel.md)) |
 | Actuadores por clase de acción | ADR 0004 | F4.5 |
 | Almacén PostgreSQL | G8, robustez | F3.6 |
 | Modelo de amenazas | G13 | F1.11 (v0.1 escrito, falta revisión) |
@@ -211,5 +211,5 @@ sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de f
 | ~~Titular del copyright~~ | F1.10 | **Decidido:** Alejandro Mercado Peña (por ahora) |
 | Procedencia de Quack | F1.10 en quack | **Revisada.** Quack no se reetiqueta. Ver la revisión en este mismo PR y en la política de código de terceros |
 | ~~ADR 0004 (topología)~~ | F3.4, F3.8, F4.5 | **Decidido:** opción C por etapas, gRPC con mTLS |
-| Identidad de agentes | F3.8 | Recomendación en ADR 0004: cert-manager con identidades tipo SPIFFE, SPIRE como mejora posterior |
+| Identidad de agentes | F3.8 | Recomendación en ADR 0004: cert-manager con identidades tipo SPIFFE, SPIRE como mejora posterior. **Valor provisional aceptado por el dueño** (cert-manager con CA local del clúster). La plantilla del chart existe pero no se probó con un cert-manager real |
 | ~~Rutas stub de OllinAI~~ | F1.3 | **Decidido:** desactivar `rules`, `bundles`, `predictions` y `residency`, y proteger `gates/deploy`, después de OllinAI #7 |

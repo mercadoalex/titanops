@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Regenerate (default) or verify (--check) the Go code for proto/titanops/events/v1.
+# The agent channel service has its own script: scripts/gen-agentchannel.sh.
 #
 # Needs `buf` (>= 1.50) and `protoc-gen-go` v1.34.2 on PATH. To install:
 #   go install github.com/bufbuild/buf/cmd/buf@v1.50.0
@@ -18,12 +19,12 @@ buf lint
 if [ "$mode" = "--check" ]; then
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
-  buf generate -o "$tmp"
+  buf generate --path titanops/events -o "$tmp"
   if ! diff -ru "$out" "$tmp/gen" >&2; then
     echo "generated code is out of date: run scripts/gen-events.sh" >&2
     exit 1
   fi
   echo "generated code is up to date"
 else
-  buf generate -o "$root/shared/titanops-events"
+  buf generate --path titanops/events -o "$root/shared/titanops-events"
 fi

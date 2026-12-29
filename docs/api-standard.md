@@ -70,7 +70,7 @@ In a table below, a row without a state describes the target and is ⚪ unless i
 | Secure by default: authenticated, least privilege, no cross-origin access, no internals in errors | [threat-model B2](threat-model.md#4-b2-callers-to-the-api) |
 
 The standard covers the **gateway HTTP API** (callers: dashboard, operators, scripts, later AI agents through an MCP server). It does
-not cover the agent-to-core channel (gRPC with mTLS, F3.8) or module-local endpoints.
+not cover the agent-to-core channel (gRPC with mTLS, F3.8, [agent-channel](agent-channel.md)) or module-local endpoints.
 
 ## 2. Versioning and deprecation
 

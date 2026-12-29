@@ -55,6 +55,8 @@ type PlatformConfig struct {
 	OTLPEndpoint string
 	// ExportConfig holds the telemetry export backend configuration.
 	ExportConfig export.Config
+	// IngestGRPC is the agent channel (F3.8). Off unless TITANOPS_INGEST_GRPC_ENABLED=true.
+	IngestGRPC IngestGRPCConfig
 }
 
 // DefaultPlatformConfig returns sensible defaults for platform configuration.
@@ -154,6 +156,12 @@ func loadConfig(getenv func(string) string) (PlatformConfig, error) {
 	}
 	cfg.CorrelationInterval = interval
 
+	ingest, err := loadIngestGRPCConfig(getenv)
+	if err != nil {
+		return cfg, err
+	}
+	cfg.IngestGRPC = ingest
+
 	return cfg, nil
 }
 
@@ -174,6 +182,9 @@ type runHooks struct {
 	beforeReady func()
 	// afterNotReady runs when shutdown began and /readyz went back to 503, before anything stops.
 	afterNotReady func()
+	// ingestListener replaces the agent channel listener (tests). Nil means listen on the
+	// configured address.
+	ingestListener net.Listener
 }
 
 // run is the whole process: it wires the platform, serves HTTP on ln (or on the configured
@@ -288,6 +299,25 @@ func run(ctx context.Context, ln net.Listener, hooks runHooks) error {
 	// Wire the kernel event emitter: module events reach the correlation engine (trust
 	// internal, through the kernel only) and then the exporter. There is no network ingest.
 	kernel.SetEmitter(&enginePipelineEmitter{engine: engine, exporter: exporter})
+
+	// The agent channel (F3.8), if enabled. Its events enter the engine through IngestWire as
+	// channel_authenticated and untrusted: one module alone cannot trigger an auto-action.
+	// A configuration or TLS error stops the process here, before anything is served.
+	var ingest *ingestGRPC
+	if cfg.IngestGRPC.Enabled {
+		ingest, err = startIngestGRPC(cfg.IngestGRPC, engine, hooks.ingestListener)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			// Normal shutdown stops it first; this covers an error before that point.
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer stopCancel()
+			_ = ingest.stop(stopCtx)
+		}()
+	} else {
+		log.Printf("Agent channel: off (%s is not true)", envIngestEnabled)
+	}
 
 	// Correlate on a ticker so ingested events can become incidents.
 	loopCtx, loopCancel := context.WithCancel(context.Background())
@@ -469,10 +499,15 @@ func run(ctx context.Context, ln net.Listener, hooks runHooks) error {
 	log.Println("Platform ready (GET /readyz answers 200)")
 
 	var runErr error
+	var ingestErr chan error
+	if ingest != nil {
+		ingestErr = ingest.err
+	}
 	select {
 	case <-ctx.Done():
 		log.Printf("Shutdown requested: %v", context.Cause(ctx))
 	case runErr = <-serveErr:
+	case runErr = <-ingestErr:
 	}
 
 	// Not ready first, so the load balancer stops sending traffic while things stop.
@@ -485,7 +520,14 @@ func run(ctx context.Context, ln net.Listener, hooks runHooks) error {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Stop modules first (they may need to flush events).
+	// Stop taking agent events first, and hand the queued ones to the engine.
+	if ingest != nil {
+		if err := ingest.stop(shutCtx); err != nil {
+			log.Printf("WARN: agent channel shutdown: %v", err)
+		}
+	}
+
+	// Stop modules (they may need to flush events).
 	kernel.StopAll(shutCtx)
 
 	// Stop the correlation loop and wait for it before exit.

@@ -42,7 +42,7 @@ must confirm, for each of tlapix, quack, earthworm and db-sensor-operator, that 
 
 `trust_level` and `source.module` on the wire are claims. F2.2 must call `events.ApplyIdentity` and then
 `events.CheckWire` on every event from outside the core, with a test that an `internal` claim is replaced or rejected.
-Nothing authenticates a sender until F3.8.
+Nothing authenticates a sender on `main`. F3.8 (🟡, branch `feat/f3-8-agent-channel`, not merged) adds the authenticated channel that calls `ApplyIdentity` and `CheckWire` on every event ([agent-channel](agent-channel.md)).
 
 ### State after PR 3a to 3d (F2.3, 🟡 built, not run end to end)
 
@@ -71,7 +71,7 @@ Common behavior:
 
 Not done, so **H1 is still not met**:
 
-- Nothing receives these events. The gateway has no ingest endpoint (F3) and senders are not authenticated (F3.8). The
+- Nothing on `main` receives these events. (Since F3.8, branch `feat/f3-8-agent-channel`, not merged, the core has an authenticated ingest channel, off by default, and no sibling client uses it yet.) The
   HTTP emitters were tested against local mock servers only.
 - The in-repo modules (earthworm, ebeecontrol, ollinai under `modules/`), `eval/runner` and `testutil` still build
   `export.Event`. `export.FromLegacy` and `export.ToLegacy` stay until no caller remains.
@@ -129,7 +129,7 @@ In this environment the install worked because the Go proxy was reachable, so th
   the sum of all fields and for any encoded form (CloudEvents JSON allows 128 KiB for escaping overhead).
 - Text: valid UTF-8, no control characters.
 - Time: at most 5 minutes in the future and at most 1 hour old, judged against the receiver's clock. Defaults are
-  starting values. F3.8 sets the real replay window together with id deduplication in the receiver.
+  starting values. F3.8 (branch, not merged) keeps them and adds id deduplication per identity with a 65 minute replay window in the receiver ([agent-channel](agent-channel.md)).
 - Secrets: attribute and label keys that contain `password`, `secret`, `token`, `apikey`, `authorization`,
   `credential`, `privatekey`, `cookie` or `bearer` are rejected. Values that look like a PEM private key, a bearer token,
   an AWS access key id, a JWT or `password=...` are rejected. This is a screen for obvious mistakes. It does not make
@@ -167,8 +167,8 @@ Not done, so **H1 is not met** (one event schema is not yet the only one in use)
 - The module repos tlapix, quack, earthworm (its own repo) and db-sensor-operator: built on branches, see "State after PR 3a to 3d".
 - REST `AutonomousAction`, `AuditEntry` (confidence 0 to 1) and the dashboard copies of the REST types: F2.4b and F2.4c (🟡 both built, see row 4c).
 - The NATS body of `titanops.ollinai.events` and the module payload structs inside `legacy_payload` evidence.
-- The gateway has no event ingest endpoint and nothing calls `Engine.Ingest` or `CorrelationStore.AddIncident` in
-  `cmd/titanops`. The wiring is F3. Sender authentication is F3.8.
+- (State when F2 was written.) The gateway had no event ingest endpoint and nothing called `Engine.Ingest` or `CorrelationStore.AddIncident` in
+  `cmd/titanops`. The wiring is F3. Sender authentication is F3.8 (🟡 built on a branch, not merged).
 - The CloudEvents `data` change was never tried against a real receiver.
 
 ## Risks
