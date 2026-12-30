@@ -79,6 +79,8 @@ func TestLoadFailClosed(t *testing.T) {
 		{"max bytes too small", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvMaxResponseBytes: "10"}, EnvMaxResponseBytes},
 		{"max pages zero", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvMaxPages: "0"}, EnvMaxPages},
 		{"max pages six", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvMaxPages: "6"}, EnvMaxPages},
+		{"call timeout zero", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvCallTimeout: "0s"}, EnvCallTimeout},
+		{"call timeout too long", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvCallTimeout: "301s"}, EnvCallTimeout},
 		{"max retries four", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvMaxRetries: "4"}, EnvMaxRetries},
 		{"max retries negative", map[string]string{EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvMaxRetries: "-1"}, EnvMaxRetries},
 		{"ca file on http", map[string]string{EnvBaseURL: "http://127.0.0.1:1", EnvToken: tok, EnvCAFile: "/x"}, "https"},
@@ -120,7 +122,7 @@ func TestLoadAccepts(t *testing.T) {
 				t.Fatal("token was not trimmed")
 			}
 			if c.Timeout != DefaultTimeout || c.MaxResponseBytes != DefaultMaxResponseBytes ||
-				c.MaxPages != DefaultMaxPages || c.MaxRetries != DefaultMaxRetries {
+				c.MaxPages != DefaultMaxPages || c.MaxRetries != DefaultMaxRetries || c.CallTimeout != DefaultCallTimeout {
 				t.Fatalf("defaults wrong: %v", c)
 			}
 			if c.BaseURL.Path != "" {
@@ -134,12 +136,12 @@ func TestLoadLimits(t *testing.T) {
 	tok := canary(t)
 	c, err := Load(envOf(map[string]string{
 		EnvBaseURL: "https://gw.example.com", EnvToken: tok, EnvTimeout: "60s",
-		EnvMaxResponseBytes: "8388608", EnvMaxPages: "5", EnvMaxRetries: "0",
+		EnvMaxResponseBytes: "8388608", EnvMaxPages: "5", EnvMaxRetries: "0", EnvCallTimeout: "5m",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Timeout != 60*time.Second || c.MaxResponseBytes != 8<<20 || c.MaxPages != 5 || c.MaxRetries != 0 {
+	if c.Timeout != 60*time.Second || c.MaxResponseBytes != 8<<20 || c.MaxPages != 5 || c.MaxRetries != 0 || c.CallTimeout != 5*time.Minute {
 		t.Fatalf("limits: %v", c)
 	}
 }
@@ -280,5 +282,19 @@ func TestTLSConfig(t *testing.T) {
 	c.CAFile = "/nonexistent/ca.pem"
 	if _, err := c.TLSConfig(); err == nil {
 		t.Fatal("missing CA file accepted")
+	}
+}
+
+// client.loopback has the same table (internal/client TestLoopbackTable). The two checks
+// are separate on purpose, two layers, and the tables keep them from drifting.
+func TestLoopbackTable(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "127.1.2.3": true, "::1": true,
+		"localhost.evil.example": false, "127.0.0.1.evil.example": false, "LOCALHOST": false, "localhost.": false,
+		"10.0.0.5": false, "0.0.0.0": false, "::": false, "::ffff:10.0.0.1": false, "": false, "example.com": false,
+	} {
+		if got := isLoopbackHost(host); got != want {
+			t.Errorf("isLoopbackHost(%q) = %v, want %v", host, got, want)
+		}
 	}
 }

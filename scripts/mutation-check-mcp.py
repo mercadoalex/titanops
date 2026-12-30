@@ -59,6 +59,20 @@ M = [
    'req.Header.Set("Authorization", "Bearer "+c.token)\n\treq.URL.RawQuery += "&access_token=" + c.token')], ""),
  ("tls-min-version", [(f"{CF}/config.go", "MinVersion: tls.VersionTLS12", "MinVersion: tls.VersionTLS10")], ""),
  ("token-file-mode", [(f"{CF}/config.go", "st.Mode().Perm()&0o077 != 0", "false")], ""),
+ ("sanitizer-variation-selectors", [(f"{SZ}/sanitize.go", "Lo: 0xFE00, Hi: 0xFE0F", "Lo: 0xFE00, Hi: 0xFE00")], "review v1 issue 1"),
+ ("sanitizer-grapheme-joiner", [(f"{SZ}/sanitize.go", "Lo: 0x034F, Hi: 0x034F", "Lo: 0x0350, Hi: 0x0350")], "review v1 issue 1"),
+ ("sanitizer-hangul-fillers", [(f"{SZ}/sanitize.go", "Lo: 0x115F, Hi: 0x1160", "Lo: 0x115F, Hi: 0x115F")], "review v1 issue 1"),
+ ("untrusted-path-removed", [(f"{SV}/tools.go", '"data.items[].hash", metaCursorPath,', 'metaCursorPath,')], "review v1 issue 2 and 7"),
+ ("untrusted-map-keys-unmarked", [(f"{SV}/tools.go", '"data.cluster", "data.components.~keys"}', '"data.cluster"}')], "review v1 issue 3"),
+ ("cursor-shape-unchecked", [(f"{SV}/tools.go", "if !cursorRe.MatchString(c) {", "if false {")], "review v1 issue 4"),
+ ("cursor-not-marked-untrusted", [(f"{SV}/tools.go", '"data.items[].detected_at", "data.items[].action_outcome", "data.items[].event_ids[]", metaCursorPath,',
+   '"data.items[].detected_at", "data.items[].action_outcome", "data.items[].event_ids[]",')], "review v1 issue 4"),
+ ("call-deadline-removed", [(f"{SV}/server.go", "ctx, cancel := context.WithTimeout(ctx, t.timeout)", "ctx, cancel := context.WithCancel(ctx)")], "review v1 issue 5"),
+ ("alternatives-uncapped", [(f"{SV}/scrub.go", "n := min(len(in), MaxAlternatives)", "n := len(in)")], "review v1 issue 6"),
+ ("alternatives-length-uncapped", [(f"{SV}/scrub.go", "s.r.Field(in[i], MaxAlternativeRunes)", "s.r.Field(in[i], sanitize.MaxNarrative)")], "review v1 issue 6"),
+ ("proxy-from-environment", [(f"{MOD}/main.go", "tr.Proxy = nil", "_ = tr")], "review v1 issue 8"),
+ ("loopback-table-config", [(f"{CF}/config.go", 'if host == "localhost" {', 'if host == "localhost" || host == "LOCALHOST" {')], "review v1 issue 9"),
+ ("loopback-table-client", [(f"{CL}/client.go", 'if host == "localhost" {', 'if host == "localhost" || host == "LOCALHOST" {')], "review v1 issue 9"),
 ]
 
 def run_tests():

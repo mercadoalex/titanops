@@ -11,6 +11,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -66,8 +67,7 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 		_, _ = fmt.Fprintln(stderr, "titanops-mcp: configuration error:", err)
 		return 1
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = tlsCfg
+	tr := newTransport(tlsCfg)
 
 	gw, err := client.New(client.Options{
 		BaseURL: cfg.BaseURL, Token: cfg.Token.Reveal(), UserAgent: "titanops-mcp/" + version,
@@ -86,7 +86,7 @@ func run(args []string, getenv func(string) string, stdin io.Reader, stdout, std
 	}
 
 	srv, err := server.New(server.Options{
-		Gateway: gw, Version: version, MaxPages: cfg.MaxPages, Token: cfg.Token.Reveal(), Logger: log,
+		Gateway: gw, Version: version, MaxPages: cfg.MaxPages, CallTimeout: cfg.CallTimeout, Token: cfg.Token.Reveal(), Logger: log,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "titanops-mcp:", err)
@@ -134,3 +134,13 @@ func (nopCloser) Close() error { return nil }
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+// newTransport returns the transport for gateway requests. The gateway is reached directly:
+// HTTP_PROXY and HTTPS_PROXY in the environment must not route the bearer token through
+// another host.
+func newTransport(tlsCfg *tls.Config) *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = tlsCfg
+	tr.Proxy = nil
+	return tr
+}

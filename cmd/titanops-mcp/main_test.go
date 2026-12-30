@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -307,5 +308,14 @@ func TestTokenFileIsUsed(t *testing.T) {
 	env := []string{"TITANOPS_MCP_BASE_URL=" + gw.URL, "TITANOPS_MCP_TOKEN_FILE=" + p}
 	if _, stderr, code := runBinary(t, env, "--check"); code != 0 {
 		t.Fatalf("%d %s", code, stderr)
+	}
+}
+
+func TestTransportIgnoresProxyEnvironment(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+	t.Setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+	tr := newTransport(&tls.Config{MinVersion: tls.VersionTLS12})
+	if tr.Proxy != nil {
+		t.Fatal("the transport has a proxy function")
 	}
 }

@@ -163,7 +163,7 @@ func TestEveryToolAgainstTheRealGateway(t *testing.T) {
 			paths := env["untrusted_fields"].([]any)
 			matched := 0
 			for _, p := range paths {
-				for _, v := range resolvePath(env["data"], p.(string)) {
+				for _, v := range resolvePath(env, p.(string)) {
 					if _, ok := v.(string); !ok {
 						t.Errorf("path %s selects %T", p, v)
 					}

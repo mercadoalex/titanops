@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,9 +52,15 @@ func (s *syncBuf) String() string {
 // session starts the server over an in-memory transport and returns a client session.
 func session(t *testing.T, gw Gateway, token string, maxPages int) (*mcp.ClientSession, *syncBuf) {
 	t.Helper()
+	return sessionTimeout(t, gw, token, maxPages, 0)
+}
+
+// sessionTimeout is session with a call timeout (0 is the default).
+func sessionTimeout(t *testing.T, gw Gateway, token string, maxPages int, callTimeout time.Duration) (*mcp.ClientSession, *syncBuf) {
+	t.Helper()
 	logs := &syncBuf{}
 	srv, err := New(Options{
-		Gateway: gw, Version: "test", MaxPages: maxPages, Token: token,
+		Gateway: gw, Version: "test", MaxPages: maxPages, CallTimeout: callTimeout, Token: token,
 		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Now:    func() time.Time { return fixedTime },
 	})
@@ -100,30 +108,50 @@ func decodeEnvelope(t *testing.T, text string) map[string]any {
 	return m
 }
 
-// resolvePath returns the values a path of untrusted_fields selects in data. "[]" iterates
-// an array and "*" the values of an object.
-func resolvePath(data any, path string) []any {
-	cur := []any{data}
+// loc is a value that a path selects, with its concrete location in the envelope, such as
+// "data.items[0].components.a" (the key of a map has the suffix "#key").
+type loc struct {
+	where string
+	value any
+}
+
+// resolveLocs returns what a path of untrusted_fields selects in the envelope env. "[]"
+// iterates an array, "*" the values of an object and "~keys" its keys. Null values are
+// skipped (an absent next_cursor).
+func resolveLocs(env any, path string) []loc {
+	cur := []loc{{"", env}}
+	join := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		return a + "." + b
+	}
 	for _, seg := range strings.Split(path, ".") {
-		var next []any
+		var next []loc
 		for _, c := range cur {
+			m, isMap := c.value.(map[string]any)
 			switch {
 			case seg == "*":
-				if m, ok := c.(map[string]any); ok {
-					for _, v := range m {
-						next = append(next, v)
-					}
+				for k, v := range m {
+					next = append(next, loc{join(c.where, k), v})
+				}
+			case seg == "~keys":
+				for k := range m {
+					next = append(next, loc{join(c.where, k) + "#key", k})
 				}
 			case strings.HasSuffix(seg, "[]"):
-				if m, ok := c.(map[string]any); ok {
-					if arr, ok := m[strings.TrimSuffix(seg, "[]")].([]any); ok {
-						next = append(next, arr...)
+				name := strings.TrimSuffix(seg, "[]")
+				if isMap {
+					if arr, ok := m[name].([]any); ok {
+						for i, v := range arr {
+							next = append(next, loc{fmt.Sprintf("%s[%d]", join(c.where, name), i), v})
+						}
 					}
 				}
 			default:
-				if m, ok := c.(map[string]any); ok {
-					if v, ok := m[seg]; ok {
-						next = append(next, v)
+				if isMap {
+					if v, ok := m[seg]; ok && v != nil {
+						next = append(next, loc{join(c.where, seg), v})
 					}
 				}
 			}
@@ -133,6 +161,118 @@ func resolvePath(data any, path string) []any {
 	return cur
 }
 
+// resolvePath returns the values a path selects in the envelope.
+func resolvePath(env any, path string) []any {
+	var out []any
+	for _, l := range resolveLocs(env, path) {
+		out = append(out, l.value)
+	}
+	return out
+}
+
+// stringLeaves lists the location of every string in v, and of every object key that starts
+// with keyMarker (the keys of maps in the fixtures). Locations use the form of resolveLocs.
+func stringLeaves(where string, v any, keyMarker string, out *[]string) {
+	join := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		return a + "." + b
+	}
+	switch x := v.(type) {
+	case string:
+		*out = append(*out, where)
+	case []any:
+		for i, e := range x {
+			stringLeaves(fmt.Sprintf("%s[%d]", where, i), e, keyMarker, out)
+		}
+	case map[string]any:
+		for k, e := range x {
+			if strings.HasPrefix(k, keyMarker) {
+				*out = append(*out, join(where, k)+"#key")
+			}
+			stringLeaves(join(where, k), e, keyMarker, out)
+		}
+	}
+}
+
+// fillStrings sets every string, slice, map and pointer inside v (a pointer to a struct) to
+// a non-empty value, so that every field of a client type appears in the output. Strings
+// get the prefix "zz-". A map gets one key "zz-key".
+func fillStrings(v reflect.Value, name string) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if v.IsNil() {
+			v.Set(reflect.New(v.Type().Elem()))
+		}
+		fillStrings(v.Elem(), name)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			fillStrings(v.Field(i), v.Type().Field(i).Name)
+		}
+	case reflect.String:
+		v.SetString("zz-" + name)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(7)
+	case reflect.Float64:
+		v.SetFloat(7)
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Slice:
+		s := reflect.MakeSlice(v.Type(), 1, 1)
+		fillStrings(s.Index(0), name)
+		v.Set(s)
+	case reflect.Map:
+		m := reflect.MakeMap(v.Type())
+		e := reflect.New(v.Type().Elem()).Elem()
+		fillStrings(e, name)
+		m.SetMapIndex(reflect.ValueOf("zz-key"), e)
+		v.Set(m)
+	}
+}
+
+// filled returns a stub that answers every call with fully populated data and a cursor.
+func filled() *stub {
+	f := func(p any) { fillStrings(reflect.ValueOf(p).Elem(), "x") }
+	return &stub{
+		info: func() (client.PlatformInfo, client.Meta, error) {
+			var v client.PlatformInfo
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		health: func() (client.ModuleHealthList, client.Meta, error) {
+			var v client.ModuleHealthList
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		inc: func(client.IncidentQuery) (client.IncidentPage, client.Meta, error) {
+			var v client.IncidentPage
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		act: func(client.ActionQuery) (client.ActionPage, client.Meta, error) {
+			var v client.ActionPage
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		explain: func(string) (client.ActionExplanation, client.Meta, error) {
+			var v client.ActionExplanation
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		audit: func(client.AuditQuery) (client.AuditEntryPage, client.Meta, error) {
+			var v client.AuditEntryPage
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+		risk: func() (client.OllinAISummary, client.Meta, error) {
+			var v client.OllinAISummary
+			f(&v)
+			return v, client.Meta{}, nil
+		},
+	}
+}
+
 // stub is a Gateway that returns what the test sets and counts calls.
 type stub struct {
 	calls atomic.Int32
@@ -140,6 +280,7 @@ type stub struct {
 	info    func() (client.PlatformInfo, client.Meta, error)
 	health  func() (client.ModuleHealthList, client.Meta, error)
 	inc     func(client.IncidentQuery) (client.IncidentPage, client.Meta, error)
+	incCtx  func(context.Context, client.IncidentQuery) (client.IncidentPage, client.Meta, error)
 	act     func(client.ActionQuery) (client.ActionPage, client.Meta, error)
 	explain func(string) (client.ActionExplanation, client.Meta, error)
 	audit   func(client.AuditQuery) (client.AuditEntryPage, client.Meta, error)
@@ -156,8 +297,11 @@ func (s *stub) ListModuleHealth(context.Context) (client.ModuleHealthList, clien
 	return s.health()
 }
 
-func (s *stub) ListIncidents(_ context.Context, q client.IncidentQuery) (client.IncidentPage, client.Meta, error) {
+func (s *stub) ListIncidents(ctx context.Context, q client.IncidentQuery) (client.IncidentPage, client.Meta, error) {
 	s.calls.Add(1)
+	if s.incCtx != nil {
+		return s.incCtx(ctx, q)
+	}
 	return s.inc(q)
 }
 

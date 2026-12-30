@@ -33,6 +33,7 @@ const (
 	EnvMaxResponseBytes = "TITANOPS_MCP_MAX_RESPONSE_BYTES"
 	EnvMaxPages         = "TITANOPS_MCP_MAX_PAGES"
 	EnvMaxRetries       = "TITANOPS_MCP_MAX_RETRIES"
+	EnvCallTimeout      = "TITANOPS_MCP_CALL_TIMEOUT"
 )
 
 // Defaults and bounds.
@@ -45,6 +46,8 @@ const (
 	MaxMaxPages             = 5
 	DefaultMaxRetries       = 1
 	MaxMaxRetries           = 3
+	DefaultCallTimeout      = 30 * time.Second
+	MaxCallTimeout          = 5 * time.Minute
 
 	MinTokenLen = 16
 	MaxTokenLen = 512
@@ -63,6 +66,8 @@ type Config struct {
 	MaxResponseBytes int64
 	MaxPages         int
 	MaxRetries       int
+	// CallTimeout bounds one whole tool call: all pages, retries and waits together.
+	CallTimeout time.Duration
 }
 
 // Load reads and validates the configuration. getenv is os.Getenv in production.
@@ -105,6 +110,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if c.MaxRetries, err = parseInt(EnvMaxRetries, getenv(EnvMaxRetries), DefaultMaxRetries, 0, MaxMaxRetries); err != nil {
+		return Config{}, err
+	}
+	if c.CallTimeout, err = parseDuration(EnvCallTimeout, getenv(EnvCallTimeout), DefaultCallTimeout, MaxCallTimeout); err != nil {
 		return Config{}, err
 	}
 	return c, nil
@@ -281,8 +289,8 @@ func (c Config) summary() string {
 	if c.BaseURL != nil {
 		base = c.BaseURL.String()
 	}
-	return fmt.Sprintf("Config{BaseURL:%s Token:%s CAFile:%q TLSServerName:%q Timeout:%s MaxResponseBytes:%d MaxPages:%d MaxRetries:%d}",
-		base, redacted, c.CAFile, c.TLSServerName, c.Timeout, c.MaxResponseBytes, c.MaxPages, c.MaxRetries)
+	return fmt.Sprintf("Config{BaseURL:%s Token:%s CAFile:%q TLSServerName:%q Timeout:%s MaxResponseBytes:%d MaxPages:%d MaxRetries:%d CallTimeout:%s}",
+		base, redacted, c.CAFile, c.TLSServerName, c.Timeout, c.MaxResponseBytes, c.MaxPages, c.MaxRetries, c.CallTimeout)
 }
 
 // String implements fmt.Stringer.
@@ -307,5 +315,6 @@ func (c Config) LogValue() slog.Value {
 		slog.Int64("max_response_bytes", c.MaxResponseBytes),
 		slog.Int("max_pages", c.MaxPages),
 		slog.Int("max_retries", c.MaxRetries),
+		slog.Duration("call_timeout", c.CallTimeout),
 	)
 }

@@ -25,12 +25,20 @@ func (s *scrub) labels(in []string) []string {
 	return out
 }
 
-func (s *scrub) texts(in []string) []string {
-	out, dropped := sanitize.Strings(in, sanitize.MaxNarrative)
-	for i := range out {
-		out[i] = s.r.Apply(out[i])
+// MaxAlternatives and MaxAlternativeRunes bound the alternatives of a reasoning chain, so
+// that a single explanation always fits the output cap.
+const (
+	MaxAlternatives     = 10
+	MaxAlternativeRunes = 256
+)
+
+func (s *scrub) alternatives(in []string) []string {
+	n := min(len(in), MaxAlternatives)
+	out := make([]string, n)
+	for i := 0; i < n; i++ {
+		out[i] = s.r.Field(in[i], MaxAlternativeRunes)
 	}
-	s.cut = s.cut || dropped
+	s.cut = s.cut || len(in) > n
 	return out
 }
 
@@ -88,7 +96,7 @@ func (s *scrub) ids(in []string) []string {
 func (s *scrub) reasoning(in client.ReasoningChain) client.ReasoningChain {
 	return client.ReasoningChain{
 		Observation: s.text(in.Observation), Analysis: s.text(in.Analysis), Action: s.text(in.Action),
-		Alternatives: s.texts(in.Alternatives),
+		Alternatives: s.alternatives(in.Alternatives),
 	}
 }
 

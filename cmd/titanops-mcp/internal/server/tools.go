@@ -3,40 +3,56 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 
 	"github.com/mercadoalex/titanops/cmd/titanops-mcp/internal/client"
 )
 
-// untrusted field paths. "[]" iterates an array, "*" the values of a map. The paths refer to
-// the "data" member of the envelope.
+// untrusted field paths. "[]" iterates an array, "*" the values of a map, "~keys" the keys of
+// a map. Paths start with "data." or "meta." for the member of the envelope they refer to.
+// Every string that the gateway controls and that reaches the output is covered by one
+// path: TestEveryStringInDataIsUntrusted walks each result and fails on an uncovered string.
 var (
-	pathsInfo = []string{"platform", "version", "cluster"}
+	pathsInfo = []string{"data.platform", "data.version", "data.cluster", "data.components.~keys"}
 
-	pathsHealth = []string{"items[].module", "items[].state", "items[].message", "items[].components.*.state", "items[].components.*.message"}
+	pathsHealth = []string{
+		"data.items[].module", "data.items[].state", "data.items[].message", "data.items[].last_check",
+		"data.items[].components.~keys", "data.items[].components.*.state", "data.items[].components.*.message",
+	}
 
 	pathsIncidents = []string{
-		"items[].id", "items[].modules[]", "items[].narrative", "items[].matched_attributes[]", "items[].action_outcome",
+		"data.items[].id", "data.items[].modules[]", "data.items[].narrative", "data.items[].matched_attributes[]",
+		"data.items[].detected_at", "data.items[].action_outcome", "data.items[].event_ids[]", metaCursorPath,
 	}
 
 	pathsActions = []string{
-		"items[].id", "items[].module", "items[].action_type", "items[].reasoning.observation", "items[].reasoning.analysis",
-		"items[].reasoning.action", "items[].reasoning.alternatives[]", "items[].outcome", "items[].override_by", "items[].proposed_by",
+		"data.items[].id", "data.items[].module", "data.items[].action_type", "data.items[].reasoning.observation",
+		"data.items[].reasoning.analysis", "data.items[].reasoning.action", "data.items[].reasoning.alternatives[]",
+		"data.items[].outcome", "data.items[].time", "data.items[].override_by", "data.items[].proposed_by",
+		"data.items[].expires_at", metaCursorPath,
 	}
 
 	pathsExplanation = []string{
-		"action_id", "module", "reasoning.observation", "reasoning.analysis", "reasoning.action", "reasoning.alternatives[]", "outcome",
+		"data.action_id", "data.module", "data.reasoning.observation", "data.reasoning.analysis", "data.reasoning.action",
+		"data.reasoning.alternatives[]", "data.outcome", "data.timestamp",
 	}
 
 	pathsAudit = []string{
-		"items[].module", "items[].action_type", "items[].trigger_event", "items[].reasoning", "items[].outcome",
-		"items[].identity", "items[].scope_used",
+		"data.items[].id", "data.items[].time", "data.items[].module", "data.items[].action_type", "data.items[].trigger_event",
+		"data.items[].reasoning", "data.items[].outcome", "data.items[].identity", "data.items[].identity_kind",
+		"data.items[].scope_used", "data.items[].request_id", "data.items[].trigger_event_id", "data.items[].prev_hash",
+		"data.items[].hash", metaCursorPath,
 	}
 
 	pathsRisk = []string{
-		"recent_deployments[].service", "recent_deployments[].commit_sha", "recent_deployments[].deployer",
-		"recent_deployments[].risk_factors[]", "recent_deployments[].time", "dora_metrics.updated_at",
+		"data.recent_deployments[].service", "data.recent_deployments[].commit_sha", "data.recent_deployments[].deployer",
+		"data.recent_deployments[].risk_factors[]", "data.recent_deployments[].time", "data.dora_metrics.updated_at",
 	}
 )
+
+// metaCursorPath names the cursor, the one gateway string outside data. Only the tools
+// that page list it.
+const metaCursorPath = "meta.next_cursor"
 
 // Argument structs. The schemas below are written by hand next to them.
 type (
@@ -379,21 +395,20 @@ func (t *tools) risk(ctx context.Context, raw json.RawMessage) ([]byte, error) {
 	return t.b.render("/v1/integrations/ollinai", len(deps), func(k int) any { return riskData{deps[:k], dora} }, pathsRisk, metaOf(m, "", s.cut))
 }
 
-// cursor passes a cursor through only when it has the form the client sends back: a
-// visible ASCII string of at most 512 characters. Anything else is dropped.
+// cursorRe is the form of an opaque gateway cursor: base64url characters, "=" and ".", at
+// most 512 characters (the real gateway cursor is two unpadded base64url parts joined by a
+// dot). A string with another shape is dropped. The charset still allows a readable
+// sentence without spaces, so meta.next_cursor is also listed in untrusted_fields.
+var cursorRe = regexp.MustCompile(`^[A-Za-z0-9_=.-]{1,512}$`)
+
+// cursor passes a cursor through only when it matches cursorRe. Anything else is dropped.
 func (s *scrub) cursor(c string) string {
 	if c == "" {
 		return ""
 	}
-	if len(c) > 512 {
+	if !cursorRe.MatchString(c) {
 		s.cut = true
 		return ""
-	}
-	for i := 0; i < len(c); i++ {
-		if c[i] < 0x21 || c[i] > 0x7e {
-			s.cut = true
-			return ""
-		}
 	}
 	return s.r.Apply(c)
 }

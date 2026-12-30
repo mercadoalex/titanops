@@ -702,3 +702,17 @@ func TestUnreachableGatewayErrorHasNoURL(t *testing.T) {
 		t.Fatalf("got %v / %v", err, ae.Err)
 	}
 }
+
+// config.isLoopbackHost has the same table (internal/config TestLoopbackTable). The two
+// checks are separate on purpose, two layers, and the tables keep them from drifting.
+func TestLoopbackTable(t *testing.T) {
+	for host, want := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "127.1.2.3": true, "::1": true,
+		"localhost.evil.example": false, "127.0.0.1.evil.example": false, "LOCALHOST": false, "localhost.": false,
+		"10.0.0.5": false, "0.0.0.0": false, "::": false, "::ffff:10.0.0.1": false, "": false, "example.com": false,
+	} {
+		if got := loopback(host); got != want {
+			t.Errorf("loopback(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

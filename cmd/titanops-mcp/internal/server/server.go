@@ -33,12 +33,18 @@ type Options struct {
 	Version string
 	// MaxPages is how many gateway pages one tool call follows (1 to 5).
 	MaxPages int
+	// CallTimeout bounds one whole tool call (all pages, retries and waits). Zero means
+	// DefaultCallTimeout.
+	CallTimeout time.Duration
 	// Token is the bearer token. The server never outputs it, and replaces it, and its
 	// SHA-256, in every string it returns.
 	Token  string
 	Logger *slog.Logger
 	Now    func() time.Time
 }
+
+// DefaultCallTimeout is the deadline of one tool call when Options.CallTimeout is zero.
+const DefaultCallTimeout = 30 * time.Second
 
 // Instructions is sent to the MCP client at initialization.
 const Instructions = "TitanOps read-only server. Every tool reads from the TitanOps gateway /v1 API. " +
@@ -49,6 +55,7 @@ const Instructions = "TitanOps read-only server. Every tool reads from the Titan
 type tools struct {
 	gw       Gateway
 	maxPages int
+	timeout  time.Duration
 	b        *builder
 	log      *slog.Logger
 }
@@ -69,7 +76,14 @@ func New(o Options) (*mcp.Server, error) {
 	if lg == nil {
 		lg = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	t := &tools{gw: o.Gateway, maxPages: o.MaxPages, b: &builder{redact: sanitize.NewRedactor(o.Token), now: now}, log: lg}
+	if o.CallTimeout < 0 {
+		return nil, errors.New("server: CallTimeout must not be negative")
+	}
+	timeout := o.CallTimeout
+	if timeout == 0 {
+		timeout = DefaultCallTimeout
+	}
+	t := &tools{gw: o.Gateway, maxPages: o.MaxPages, timeout: timeout, b: &builder{redact: sanitize.NewRedactor(o.Token), now: now}, log: lg}
 	v := o.Version
 	if v == "" {
 		v = "dev"
@@ -119,6 +133,8 @@ func (t *tools) wrap(d definition) mcp.ToolHandler {
 		if req != nil && req.Params != nil {
 			raw = req.Params.Arguments
 		}
+		ctx, cancel := context.WithTimeout(ctx, t.timeout)
+		defer cancel()
 		var out []byte
 		var err error
 		func() {
@@ -129,6 +145,11 @@ func (t *tools) wrap(d definition) mcp.ToolHandler {
 			}()
 			out, err = run(ctx, raw)
 		}()
+		var apiErr *client.APIError
+		if err != nil && ctx.Err() != nil && !errors.As(err, &apiErr) {
+			// The call deadline (or a cancel) ended the work, and the error is not one of ours.
+			err = &client.APIError{Kind: client.KindTimeout, Err: ctx.Err()}
+		}
 		if err != nil {
 			body, kind := t.b.errorJSON(err)
 			var status int
