@@ -32,6 +32,7 @@ Use the same words in every document, pitch and README.
 | [0002](adr/0002-kubernetes-scope.md) | Kubernetes-only scope, support matrix, test tiers | Accepted |
 | [0003](adr/0003-saas-on-aws-and-tech-alignment.md) | SaaS on AWS, technology policy, Cloud API model | Proposed, with decided items |
 | [0004](adr/0004-core-topology.md) | Core topology, agent channel and identity | Accepted |
+| [0005](adr/0005-no-proprietary-software-required.md) | No proprietary software required, optional adapters, independence check | Proposed (rule agreed in principle) |
 
 ## Plans and reviews
 
@@ -39,6 +40,8 @@ Use the same words in every document, pitch and README.
 |---|---|
 | [plan-security-wiring-apis.md](plan-security-wiring-apis.md) | The plan: security, wiring, APIs, and the production gate (Spanish) |
 | [saas-aws-migration-plan.md](saas-aws-migration-plan.md) | Moving the SaaS from Vercel to AWS |
+| [plan-independence-proprietary.md](plan-independence-proprietary.md) | The plan to remove required proprietary software, with order and sizes (Spanish) |
+| [dynamodb-evaluation.md](dynamodb-evaluation.md) | Fair evaluation of DynamoDB for OllinAI against ADR 0005, with options and owner decisions |
 | [architecture-review-2026-12.md](architecture-review-2026-12.md) | Review of gaps, coupling and security findings (Spanish) |
 | [strategy-positioning.md](strategy-positioning.md) | Market, differentiation, wedges (Spanish) |
 | [proposals/ai-workloads-module.md](proposals/ai-workloads-module.md) | Proposal for an AI workloads module (Spanish) |

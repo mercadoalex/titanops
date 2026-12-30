@@ -6,7 +6,7 @@ holds the reasoning. The ADRs hold the options and trade-offs. This page is the 
 **Status words.** *Decided*: the project owner chose it. *Agreed in principle*: the direction is chosen, the details are
 still to be reviewed. *Proposed*: written up, not yet chosen. *Open*: a question without an answer yet.
 
-Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the decision was made, in the conversation or the PR.
+Owner: Alejandro Mercado Peña. Last updated: 2026-12-30. Dates are when the decision was made, in the conversation or the PR.
 
 ---
 
@@ -87,6 +87,17 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the dec
 | X5 | A threat model exists before any production claim | Decided. v0.1 written 2026-12-09, awaiting review | Six trust boundaries proposed in the document (the plan did not list them). Not independently reviewed | [threat model](threat-model.md), [plan F1.11](plan-security-wiring-apis.md) |
 | X6 | Threat model boundaries B1 to B6 are accepted (2026-12-09). AI stays a cross-cutting section until the MCP action server or the first LLM-based classifier is merged. That PR promotes it to boundary B7 "AI agents and models" with a full STRIDE table | Decided | A full STRIDE table today would describe components that do not exist and look stronger than the system is | [threat model](threat-model.md) (Q1, sections 8 and 9) |
 
+## Independence from proprietary software
+
+| ID | Decision | Status | Why, in one line | Where |
+|---|---|---|---|---|
+| I1 | No proprietary software is required to install, run, test or operate any module or the platform. Proprietary products may exist only as optional adapters, off by default | Agreed in principle (2026-12-30) | An open-core, vendor-neutral product must run with open software only | [ADR 0005](adr/0005-no-proprietary-software-required.md) |
+| I2 | Splunk and Dynatrace (and Datadog) become optional integrations. They are not a priority | Agreed in principle (2026-12-30) | Customers may already run them. ADR 0001 keeps the sinks and enrichers | [ADR 0005](adr/0005-no-proprietary-software-required.md) |
+| I3 | Vercel is removed as a runtime dependency (Vercel KV, env vars, URLs, IAM user flow), on top of S2 | Agreed in principle (2026-12-30) | A hosting platform the product cannot run without | [ADR 0005, appendix A](adr/0005-no-proprietary-software-required.md) |
+| I4 | A CI "independence check" enforces the rule, with an exception process that has expiry dates | Proposed | A rule nobody checks drifts | [ADR 0005, section 7](adr/0005-no-proprietary-software-required.md) |
+| I5 | DynamoDB: evaluate before deciding. Recommendation: repository interface first, PostgreSQL as target default, DynamoDB as a possible hosted-SaaS adapter only if measurements justify it | Open (owner decision) | The data model, pipeline and cost model were built around it | [DynamoDB evaluation](dynamodb-evaluation.md) |
+| I6 | Work order: remove proprietary software as a *requirement* first (Quack off Splunk, eBeeControl off Dynatrace, OllinAI off Vercel, repository interface before any data decision). Building Splunk and Dynatrace integration packages comes later | Proposed | Removing the requirement makes the rule true. Moving code to integrations does not | [plan](plan-independence-proprietary.md) |
+
 ## Open questions
 
 | Question | Blocks | Recommendation |
@@ -100,3 +111,5 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-09. Dates are when the dec
 | What do the AI agents do, and what price model? | Positioning | Owner input |
 | Which tool for license scanning and SBOM in CI? | F1.12 | go-licenses, cargo-deny, syft |
 | Data privacy: what leaves the cluster and what is redacted | The SaaS design | Privacy review |
+| DynamoDB: keep as a hosted-SaaS adapter, or PostgreSQL only? | OllinAI data layer, ADR 0005 rows 15 and 16 | See the owner decision list in the [DynamoDB evaluation](dynamodb-evaluation.md) |
+| Is GitHub Actions in scope of the independence rule? | ADR 0005 enforcement | Recommendation: no, it is the development platform |
