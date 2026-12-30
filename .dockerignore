@@ -1,0 +1,12 @@
+# Keep the build context small and free of local state. Dockerfiles copy the whole tree
+# because go.work needs every module directory.
+.git
+.github
+.agents
+.kiro
+**/node_modules
+dashboard/.next
+dashboard/out
+**/*.test
+**/coverage
+docs
