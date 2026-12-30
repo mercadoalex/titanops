@@ -298,6 +298,8 @@ github.com/mercadoalex/
 
 ## Related open-source projects
 
+The maintained version of this section, with more projects, license notes and a watch list, is [competitive-landscape.md](competitive-landscape.md) (Spanish). The numbers below were verified on the same date and stay as they are.
+
 Verified on **2026-12-30** with `gh api repos/<owner>/<repo>` (stars, license, latest release) and the README of each project
 (features). A number can change daily. A claim that was not checked is marked "not verified". This is not a feature
 comparison: TitanOps rows use the status labels of [STATUS.md](STATUS.md).

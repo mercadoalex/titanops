@@ -295,6 +295,8 @@ del casino.
 
 ### Lo que hay en el campo (GitHub, 2026-12-08)
 
+**Esta tabla es una foto fija de 2026-12-08 y no se actualiza.** La versión mantenida, con números verificados el 2026-12-30, está en [competitive-landscape.md](competitive-landscape.md).
+
 Búsqueda en GitHub por descripciones y README. **No cubre software propietario** ni lo que no aparezca en esas palabras. Es una
 guía, no un estudio de mercado.
 
