@@ -23,6 +23,7 @@ Use the same words in every document, pitch and README.
 | [api-standard.md](api-standard.md) | Proposed standard for the gateway HTTP API (`/v1`): errors, pagination, idempotency, scopes, compatibility with `/api/*`. The OpenAPI file is [api/openapi/titanops-v1.yaml](../api/openapi/titanops-v1.yaml) |
 | [mcp-server.md](mcp-server.md) | The read-only MCP server for AI agents: tools, envelope, security model, setup, what is not built and the design of the future propose tool |
 | [landscape-overview.md](landscape-overview.md) | Architecture diagrams, and related open-source projects with numbers checked on 2026-12-30 |
+| [competitive-landscape.md](competitive-landscape.md) | Living reference on related and competing open-source projects, with verified numbers and how to refresh them (Spanish) |
 | [STATUS.md](STATUS.md) | What works **today** versus what is planned |
 | [decisions.md](decisions.md) | Every decision, its status, and where the reasoning is |
 
