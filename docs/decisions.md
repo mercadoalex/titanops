@@ -6,7 +6,7 @@ holds the reasoning. The ADRs hold the options and trade-offs. This page is the 
 **Status words.** *Decided*: the project owner chose it. *Agreed in principle*: the direction is chosen, the details are
 still to be reviewed. *Proposed*: written up, not yet chosen. *Open*: a question without an answer yet.
 
-Owner: Alejandro Mercado Peña. Last updated: 2026-12-30. Dates are when the decision was made, in the conversation or the PR.
+Owner: Alejandro Mercado Peña. Last updated: 2026-12-31. Dates are when the decision was made, in the conversation or the PR.
 
 ---
 
@@ -97,6 +97,7 @@ Owner: Alejandro Mercado Peña. Last updated: 2026-12-30. Dates are when the dec
 | I4 | A CI "independence check" enforces the rule, with an exception process that has expiry dates | Proposed | A rule nobody checks drifts | [ADR 0005, section 7](adr/0005-no-proprietary-software-required.md) |
 | I5 | DynamoDB: evaluate before deciding. Recommendation: repository interface first, PostgreSQL as target default, DynamoDB as a possible hosted-SaaS adapter only if measurements justify it | Open (owner decision) | The data model, pipeline and cost model were built around it | [DynamoDB evaluation](dynamodb-evaluation.md) |
 | I6 | Work order: remove proprietary software as a *requirement* first (Quack off Splunk, eBeeControl off Dynatrace, OllinAI off Vercel, repository interface before any data decision). Building Splunk and Dynatrace integration packages comes later | Proposed | Removing the requirement makes the rule true. Moving code to integrations does not | [plan](plan-independence-proprietary.md) |
+| I7 | BrainOps (incident memory agent) is retired and CockroachDB Cloud is removed from the platform: `infra/cockroachdb.tf`, the brainops IAM role, the `enable_brainops` and `enable_cockroachdb` variables, the `cockroach` provider and the setup-script prompts. DynamoDB for OllinAI is a separate question (I5) | Decided (2026-12-31) | CockroachDB Cloud is a vendor-hosted, source-available service and an unnecessary dependency (ADR 0005). The code was already deleted. ⚪ Successor, not committed: incident memory in the F3.6 PostgreSQL store with pgvector, advisory only, through the Go MCP server | [BrainOps retired](brainops-retired.md) |
 
 ## Open questions
 

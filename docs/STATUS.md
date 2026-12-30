@@ -58,6 +58,7 @@ Update 2026-12-09: Earthworm, Quack and Tlapix now authenticate their endpoints 
 | Autonomous action executor | ⚪ Planned | Production executor is a no-op; dry-run executor logs only |
 | Local ONNX inference | ⚪ Planned | `shared/titanops-ai` returns the mean of the input features (a placeholder), not a model score |
 | Cloud AI backends (Gemini, Bedrock, Vertex) | ⚪ Planned | |
+| BrainOps (incident memory agent) | Retired | Code deleted (commit `3f60e24`). CockroachDB Cloud infrastructure removed 2026-12-31 ([brainops-retired.md](brainops-retired.md)). ⚪ Planned successor, no commitment: incident memory in the F3.6 PostgreSQL store with pgvector, advisory only, through the Go MCP server |
 | NATS event bus | ⚪ Planned | Events are dispatched in-process. Since F3.4 the Helm chart no longer deploys NATS or a separate correlation service. `ollinai.natsUrl` must point at your own broker when OllinAI is enabled |
 | Umbrella Helm chart | 🟡 Built | Images referenced by the chart are not published yet |
 | Grafana dashboards | ⚪ Planned | |

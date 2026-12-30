@@ -184,7 +184,7 @@ TitanOps is an autonomous AiOps platform for Kubernetes consisting of four modul
 3. THE `cmd/` entry point SHALL be the sole location where infrastructure adapters are instantiated and injected into engine components
 4. WHEN a new module is created or an existing module is refactored, THE module SHALL expose at least one Go interface boundary between its engine and infrastructure layers, defined in a `pkg/api/` or `internal/ports/` package
 5. THE engine layer of every module SHALL be fully testable using only in-memory or mock implementations of its interface dependencies, without requiring network access, running containers, or external services
-6. FOR the BrainOps TypeScript module, THE agent, safety, and self-optimization packages SHALL NOT directly import database clients (`src/db/`), message bus clients (`src/nats/`), or external service clients (`src/ccloud/`) — these SHALL be accessed through typed interfaces injected at startup
+6. (Retired 2026-12-31: this criterion applied to the BrainOps TypeScript module, which no longer exists. See `docs/brainops-retired.md`.)
 
 ### Requirement 13: Mock/Offline Mode
 

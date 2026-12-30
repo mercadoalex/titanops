@@ -46,6 +46,7 @@ Use the same words in every document, pitch and README.
 | [strategy-positioning.md](strategy-positioning.md) | Market, differentiation, wedges (Spanish) |
 | [proposals/ai-workloads-module.md](proposals/ai-workloads-module.md) | Proposal for an AI workloads module (Spanish) |
 | [product-review-2026-12.md](product-review-2026-12.md) | The first product review of TitanOps and its modules (formerly the portfolio review) |
+| [brainops-retired.md](brainops-retired.md) | BrainOps and CockroachDB Cloud: what they were, why they were retired, and the planned successor. Old specs in [archive/brainops/](archive/brainops/README.md) |
 | [reviews/README.md](reviews/README.md) | Index of independent semantic reviews of pull requests, with verdicts and finding status |
 
 ## Operating the pieces

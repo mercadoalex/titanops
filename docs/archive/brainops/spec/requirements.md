@@ -1,3 +1,5 @@
+> **RETIRED. Historical document.** BrainOps and its CockroachDB Cloud memory were retired and the code was deleted (commit `3f60e24`). This text is kept unchanged below for history. See [brainops-retired.md](../../../brainops-retired.md). Nothing here describes the product.
+
 # Requirements Document
 
 ## Introduction

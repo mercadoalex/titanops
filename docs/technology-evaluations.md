@@ -40,8 +40,10 @@ Record of technology assessments for TitanOps. Each evaluation captures the cont
 ## LangSmith (LLM Observability & Evaluation)
 
 **Evaluated:** July 2026  
+> **Withdrawn (2026-12-31).** BrainOps is retired ([brainops-retired.md](brainops-retired.md)) and no LangGraph agent remains, so this evaluation has no subject. LangSmith is also a vendor-hosted service, so adopting it would need to pass [ADR 0005](adr/0005-no-proprietary-software-required.md) first. The text below is the original evaluation, kept for history.
+
 **Context:** Considered for BrainOps agent observability and as potential replacement for custom evaluation framework.  
-**Decision:** Adopt for BrainOps tracing only. Do NOT replace the platform-wide structured evaluation framework.
+**Decision (2026-07, historical):** Adopt for BrainOps tracing only. Do NOT replace the platform-wide structured evaluation framework.
 
 ### What LangSmith offers
 
@@ -92,7 +94,7 @@ Open-source, self-hosted, framework-agnostic. If vendor lock-in becomes a concer
 | Date | Technology | Module | Decision | Rationale |
 |------|-----------|--------|----------|-----------|
 | 2026-07 | Mojo | Quack / All | Deferred | No eBPF story, no Go interop, solves wrong bottleneck |
-| 2026-07 | LangSmith | BrainOps | Adopted (narrow scope) | Natural fit for LangGraph tracing, but not a platform-wide eval replacement |
+| 2026-07 | LangSmith | BrainOps | Withdrawn 2026-12-31 (BrainOps retired) | Was: adopted for narrow scope. Natural fit for LangGraph tracing, but not a platform-wide eval replacement |
 | 2026-07 | Custom Eval Framework | All modules | Adopted | Deterministic, CI-friendly, covers all scoring modules |
 
 ---
