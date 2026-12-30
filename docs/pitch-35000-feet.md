@@ -15,6 +15,8 @@ Last reviewed: 2026-12-08.
 > Observability platforms tell you **what** happened, and with AI sometimes **why**, using the telemetry they already collected.
 > TitanOps sees the causes that telemetry does not see (kernel, certificates, scheduler, access to decoys, deployment changes) and **acts with safeguards and auditable evidence**, on top of any observability backend.
 
+TitanOps is **one modular product**, not a catalogue of projects. The `titanops` repo is the integrator and does real work (module kernel, correlation engine, gateway `/v1` with authentication, mTLS agent channel, dashboard, exports). The modules (Tlapix, Quack, Earthworm, eBeeControl, OllinAI, db-sensor-operator) are developed in their own repositories and can run alone, but they complement each other: the added value is in the combination. Today most of that combined value is ⚪ Planned or 🟡 Built and not yet measured.
+
 Three pillars:
 
 | Pillar | What it means | Status today |
@@ -276,4 +278,4 @@ TitanOps' position is the **target**, not the current state: today the autonomou
 
 ## Sources in this repository
 
-[STATUS.md](STATUS.md) · [portfolio-review-2026-12.md](portfolio-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [adr/0002-kubernetes-scope.md](adr/0002-kubernetes-scope.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)
+[STATUS.md](STATUS.md) · [product-review-2026-12.md](product-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [adr/0002-kubernetes-scope.md](adr/0002-kubernetes-scope.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)

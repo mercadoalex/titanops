@@ -6,6 +6,8 @@ each element carries its status today. The code is behind this picture, and [STA
 
 Last reviewed: 2026-12-08.
 
+TitanOps is one modular product. The `titanops` repo is the integrator (module kernel, correlation engine, gateway, agent channel, dashboard, exports). The modules live in their own repositories and can run alone, and the value is in how they work together. Vocabulary: [How to talk about TitanOps](README.md#how-to-talk-about-titanops).
+
 **Legend.** In the context, container and AWS diagrams, a solid box is an element **we build**. A box with a dashed border is **planned** (not built
 yet). A grey box is **third-party software** we run next to ours and talk to, never copy or link. The same marks appear in the
 inventory in section 7.

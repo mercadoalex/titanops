@@ -2,6 +2,17 @@
 
 Start here. Each document has one job.
 
+## How to talk about TitanOps
+
+Use the same words in every document, pitch and README.
+
+- **Product:** TitanOps. It is one modular product, not a portfolio and not a catalogue of projects.
+- **Integrator (core):** the `titanops` repo. It does real work: module kernel, correlation engine, gateway `/v1` with authentication, mTLS agent channel, dashboard and exports.
+- **Modules:** tlapix, quack, earthworm, ebeecontrol, OllinAI and db-sensor-operator. Each lives in its own repository (an engineering choice) and is developed there.
+- **Each module can run alone.** The modules complement each other, and the value of TitanOps is in the combination.
+- **Be honest about status.** Most of the combined value is still planned (⚪) or built but not measured (🟡). Use the legend in [STATUS.md](STATUS.md) and do not claim more.
+- **Do not use "portfolio"** for the product. It appears only in historical quotes (reviews and ADR text written before this rule).
+
 ## Understand the system
 
 | Document | What it answers |
@@ -34,7 +45,7 @@ Start here. Each document has one job.
 | [architecture-review-2026-12.md](architecture-review-2026-12.md) | Review of gaps, coupling and security findings (Spanish) |
 | [strategy-positioning.md](strategy-positioning.md) | Market, differentiation, wedges (Spanish) |
 | [proposals/ai-workloads-module.md](proposals/ai-workloads-module.md) | Proposal for an AI workloads module (Spanish) |
-| [portfolio-review-2026-12.md](portfolio-review-2026-12.md) | The original portfolio review |
+| [product-review-2026-12.md](product-review-2026-12.md) | The first product review of TitanOps and its modules (formerly the portfolio review) |
 | [reviews/README.md](reviews/README.md) | Index of independent semantic reviews of pull requests, with verdicts and finding status |
 
 ## Operating the pieces

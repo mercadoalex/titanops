@@ -6,6 +6,10 @@ por el código lo marco como **Hipótesis**. Etiquetas de estado como en [STATUS
 Este documento responde dos preguntas: ¿tenemos una estrategia sólida?, y ¿cómo nos posicionamos entre los
 productos que monitorean y observan Kubernetes, propietarios y de código abierto?
 
+TitanOps es un solo producto modular. El repo `titanops` es el integrador y los módulos (tlapix, quack, earthworm,
+ebeecontrol, OllinAI, db-sensor-operator) trabajan solos pero se complementan: el valor está en la combinación.
+Vocabulario en [docs/README.md](README.md#how-to-talk-about-titanops).
+
 ## 1. Veredicto honesto
 
 **La tesis es plausible, pero hoy no es sólida.** Hay tres razones, y una es una corrección a lo que dije antes.
@@ -37,7 +41,7 @@ Sección 4.
 No investigué a fondo Falco, Sysdig ni las herramientas de costos (por ejemplo OpenCost). Falta esa pasada antes de
 afirmar nada sobre ellos.
 
-## 3. Qué pieza del portafolio se diferencia y cuál no
+## 3. Qué módulo de TitanOps se diferencia y cuál no
 
 Evaluación honesta, con la evidencia que tengo. "Por demostrar" significa que la diferencia es plausible pero no hay
 medición.
@@ -86,7 +90,7 @@ aprobación**: no existe L3. Las aprobaciones y los límites de radio de impacto
    reemplaza por "aplicar una `DeceptionPolicy` de Koney". Se elimina el despliegue propio de señuelos cuando Koney lo
    cubra. Ahorra trabajo y reduce riesgo. Condición: integrar por CRDs, por la licencia AGPL.
    **Estado (2026-12-09):** decidido (P9 en [decisions](decisions.md)). `WEDGE-E2E.md` ya tiene M2 como "aplicar una `DeceptionPolicy`" (ebeecontrol PR #4).
-2. **Portafolio por prioridad:**
+2. **Módulos por prioridad (un solo producto, TitanOps):**
    - **Núcleo:** capa de acción segura + eBeeControl (respuesta) + Quack.
    - **Vertical nuevo:** cargas de IA en Kubernetes (propuesta en `docs/proposals/ai-workloads-module.md`).
    - **Proveedores de contexto:** OllinAI y Earthworm alimentan el RCA y no se venden por separado.
@@ -123,7 +127,7 @@ no se distingue de lo que ya existe, se replantea el posicionamiento antes de re
 | Los incumbentes ya cubren L3 y L4 mejor de lo que supongo | Los teardowns de la sección 6 antes de invertir |
 | La licencia AGPL de Koney contamina el producto | Integrar solo por CRDs, sin código compartido. Decidir la licencia propia antes del lanzamiento |
 | Los incumbentes entran en cargas de IA más rápido de lo que llegamos | Enfocarse en lo causal y en la acción, no en métricas |
-| Dispersión del equipo | Portafolio por prioridad (sección 5) |
+| Dispersión del equipo | Módulos por prioridad (sección 5) |
 | Evidencia insuficiente para inversionistas | Una corrida de punta a punta antes del pitch |
 
 ## 9. Diferenciación: análisis a fondo
@@ -135,7 +139,7 @@ CDC con Lactifluus y Debezium, agentes de IA y un precio mucho menor que el de D
 |---|---|---|---|---|
 | **Koney** | No. Es un proyecto de Dynatrace (AGPL-3.0) | Reenvía sus alertas de forma nativa a Dynatrace | Es un **componente**, no un foso. Pero su integración nativa es con un solo proveedor | "Koney sin Dynatrace": respuesta y salidas neutrales sobre sus señales. Es una hipótesis a comprobar |
 | **eBPF** | No. Se está estandarizando | OpenTelemetry eBPF Instrumentation, Tetragon, Coroot, Pixie | Ya no diferencia por sí solo | Señales que otros no usan (sched_ext, señuelos, TLS) y **correlacionadas** entre sí |
-| **CDC con Lactifluus + Debezium** | Parece la pieza más inusual del portafolio | **No investigué el panorama de CDC en Kubernetes** (la herramienta de búsqueda no estaba disponible en esta pasada) | **Por investigar.** Prometedora, sin respaldo todavía | Cambios de datos correlacionados con despliegues y señales de kernel. Hoy Lactifluus solo cubre PostgreSQL y no emite eventos neutrales a titanops |
+| **CDC con Lactifluus + Debezium** | Parece el módulo más inusual de TitanOps | **No investigué el panorama de CDC en Kubernetes** (la herramienta de búsqueda no estaba disponible en esta pasada) | **Por investigar.** Prometedora, sin respaldo todavía | Cambios de datos correlacionados con despliegues y señales de kernel. Hoy Lactifluus solo cubre PostgreSQL y no emite eventos neutrales a titanops |
 | **Agentes de IA** | No. Todos los competidores los tienen | Datadog, Komodor, Metoro, agentes OSS | No diferencia | Que sean de código abierto, con **modelo propio o local** (los datos no salen del clúster) y **acotados por guardas y aprobación**. Falta definir qué tareas hacen |
 | **Precio** | No. groundcover (precio por nodo), Coroot y otros también compiten por costo | Comparativas de Metoro y groundcover | **No es un foso.** "Más barato que Datadog" se copia | Costo marginal bajo por diseño (Apache-2.0, autohospedable, eBPF sin ingesta por GB) y un modelo de precios claro. Necesita números |
 

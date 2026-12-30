@@ -84,7 +84,7 @@ Prerequisites, in order:
 1. **Container images.** There is no Dockerfile in this repository. The umbrella chart references `titanops/gateway`, `titanops/correlation-engine` and `titanops/dashboard`, which are not published. Either add Dockerfiles and a build step that loads images into kind, or change the chart to run the single `cmd/titanops` binary, which already serves the gateway.
 2. **A chart that installs in mock mode.** Set `TITANOPS_MODE=mock` through values so nothing acts on the cluster.
 3. **Module charts.** `helm/charts/quack` and `helm/charts/tlapix` are placeholders (a `Chart.yaml` and values only).
-4. **A real assertion.** Choose the end-to-end check. The first recommended slice is a honeytoken access producing an incident and a pending approval (see the [portfolio review](portfolio-review-2026-12.md), Phase 1). That needs correlation to be fed and an action broker, which are Planned.
+4. **A real assertion.** Choose the end-to-end check. The first recommended slice is a honeytoken access producing an incident and a pending approval (see the [product review](product-review-2026-12.md), Phase 1). That needs correlation to be fed and an action broker, which are Planned.
 5. **Then** implement the steps (`helm/kind-action`, image load, `helm install`, rollout wait, assertions) and set the variable.
 
 ## Security notes

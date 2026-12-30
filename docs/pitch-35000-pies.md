@@ -14,6 +14,8 @@ Todo lo que sea hipótesis de mercado o de negocio está marcado como **Hipótes
 > Las plataformas de observabilidad te dicen **qué** pasó, y con IA a veces **por qué**, usando la telemetría que ya recolectaron.
 > TitanOps ve las causas que esa telemetría no ve (kernel, certificados, scheduler, accesos a señuelos, cambios de despliegue) y **actúa con salvaguardas y evidencia auditable**, sobre cualquier backend de observabilidad.
 
+TitanOps es **un solo producto modular**, no un catálogo de proyectos. El repo `titanops` es el integrador y hace trabajo real (kernel de módulos, motor de correlación, gateway `/v1` con autenticación, canal de agentes con mTLS, dashboard, exportaciones). Los módulos (Tlapix, Quack, Earthworm, eBeeControl, OllinAI, db-sensor-operator) se desarrollan en sus propios repos y pueden trabajar solos, pero se complementan: el valor agregado está en la combinación. Hoy la mayor parte de ese valor combinado sigue ⚪ Planeada o 🟡 Construida sin medir.
+
 Tres pilares:
 
 | Pilar | Qué significa | Estado hoy |
@@ -275,4 +277,4 @@ La posición de TitanOps es el **objetivo**, no el estado actual: hoy el ejecuto
 
 ## Fuentes en este repositorio
 
-[STATUS.md](STATUS.md) · [portfolio-review-2026-12.md](portfolio-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [adr/0002-kubernetes-scope.md](adr/0002-kubernetes-scope.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)
+[STATUS.md](STATUS.md) · [product-review-2026-12.md](product-review-2026-12.md) · [safety-defaults.md](safety-defaults.md) · [gateway-auth.md](gateway-auth.md) · [adr/0001-vendor-neutral-integration.md](adr/0001-vendor-neutral-integration.md) · [adr/0002-kubernetes-scope.md](adr/0002-kubernetes-scope.md) · [export-sinks.md](export-sinks.md) · [sources-and-enrichers.md](sources-and-enrichers.md)
