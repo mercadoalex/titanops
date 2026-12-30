@@ -38,8 +38,13 @@ checksum en el mismo PR.
 | gitleaks | 8.30.1 | Binario de la release de GitHub, `sha256` fijado, `scripts/install-verified.sh` |
 | syft | 1.57.2 | Igual que gitleaks |
 | Node | 22 | `actions/setup-node` |
+| kind, kubectl, helm, cert-manager (workflow `e2e-kind.yml`) | kind v0.33.0, kubectl v1.35.12, helm v3.17.3, cert-manager v1.22.0 | Versión y `sha256` en `tests/e2e/kind/versions.env`, con la fuente de cada hash. Los binarios sueltos y el manifiesto de cert-manager se bajan con `tests/e2e/kind/fetch-verified.sh`; el tar.gz de helm con `scripts/install-verified.sh`. Solo `linux/amd64`. Imagen del nodo `kindest/node:v1.35.8` fijada por digest. `actions/upload-artifact` v4.6.2 fijada por SHA |
 
 Nunca se usa `curl | sh`. `install-verified.sh` descarga, compara el SHA-256 y solo entonces instala.
+
+`tests/e2e/kind/fetch-verified.sh` hace lo mismo para archivos que no son tar.gz (binarios sueltos y el manifiesto de cert-manager): descarga, compara el SHA-256 y solo entonces deja el archivo en su sitio. Si el hash no coincide, borra la descarga y falla. Su prueba, `scripts/tests/test-fetch-verified.sh`, corre en el job de scripts auxiliares de `supply-chain.yml`.
+
+**Excepción conocida del hash de cert-manager y de shellcheck:** cert-manager v1.22.0 no publica un archivo de checksums, solo el digest que GitHub muestra para el asset. El hash de `versions.env` es ese digest y coincide con el `sha256sum` de la descarga. Es una fuente más débil que un archivo firmado o publicado por el proyecto. shellcheck (herramienta de desarrollo local, no de CI) tampoco publica checksums. El workflow `e2e-kind.yml` se ejecutó en Actions con estas versiones y hashes ([run 52680738155](https://github.com/mercadoalex/titanops/actions/runs/52680738155), [run 52685492699](https://github.com/mercadoalex/titanops/actions/runs/52685492699), 2026-12-30) y las descargas verificadas funcionaron. Eso no valida la fuente del hash de cert-manager, que sigue siendo la más débil.
 
 ## Cómo actualizar los SHA de las acciones
 

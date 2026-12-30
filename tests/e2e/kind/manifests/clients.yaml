@@ -1,0 +1,70 @@
+# Client certificates of the scenarios. The identity is the single URI SAN, nothing else.
+# earthworm-agent (titanops/earthworm-agent) is requested by the chart itself.
+#
+# quack-client   quack-system/quack-sa, right CA          -> accepted as module quack
+# intruder       titanops/intruder, right CA, unmapped    -> PERMISSION_DENIED (scenario 5)
+# rogue          earthworm identity, OTHER CA             -> TLS handshake refused (scenario 4)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: quack-client
+  namespace: quack-system
+spec:
+  secretName: quack-client-tls
+  duration: 24h
+  renewBefore: 8h
+  uris:
+    - spiffe://e2e.titanops.local/ns/quack-system/sa/quack-sa
+  usages:
+    - digital signature
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: e2e-titanops-ca
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: intruder
+  namespace: titanops
+spec:
+  secretName: intruder-ingest-tls
+  duration: 24h
+  uris:
+    - spiffe://e2e.titanops.local/ns/titanops/sa/intruder
+  usages:
+    - digital signature
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: e2e-titanops-ca
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rogue
+  namespace: titanops
+spec:
+  secretName: rogue-ingest-tls
+  duration: 24h
+  uris:
+    - spiffe://e2e.titanops.local/ns/titanops/sa/earthworm-agent
+  usages:
+    - digital signature
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: e2e-other-ca
+    kind: ClusterIssuer
+    group: cert-manager.io

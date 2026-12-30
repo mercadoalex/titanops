@@ -75,6 +75,8 @@ token. See [gateway-auth](gateway-auth.md).
 
 ## Enabling the kind stage
 
+> The end-to-end test of the agent channel on kind now has its own workflow, `E2E kind (agent channel)` (`.github/workflows/e2e-kind.yml`, [e2e-kind](e2e-kind.md)). It builds the core and a verifier image, installs cert-manager and the chart, and runs scenarios. It passed on GitHub Actions on 2026-12-30 ([run 52680738155](https://github.com/mercadoalex/titanops/actions/runs/52680738155), [run 52685492699](https://github.com/mercadoalex/titanops/actions/runs/52685492699)), for the agent channel only. The `kind` job below stays disabled: it is the placeholder for the whole-platform install, and the new workflow does not replace it.
+
 The `kind` job exists but is skipped. If the repository variable `TITANOPS_KIND_ENABLED` is set to `true` before the prerequisites exist, the job fails with an explanatory error, so it cannot silently pass.
 
 Prerequisites, in order:

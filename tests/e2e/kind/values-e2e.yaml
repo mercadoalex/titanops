@@ -1,0 +1,80 @@
+# Values of the titanops chart for the kind end-to-end workflow (docs/e2e-kind.md).
+# Release name "titanops" in namespace "titanops". fullnameOverride makes every object name
+# predictable (titanops-gateway, titanops-ingest, titanops-ingest-ca, titanops-ingest-tls).
+# The Secrets named below (e2e-gateway-tokens, e2e-cursor-key) are created at run time by
+# deploy-titanops.sh. Nothing secret is stored in this file.
+fullnameOverride: titanops
+
+# The core is the only workload under test. The module sub-charts and the dashboard stay off.
+tlapix:
+  enabled: false
+earthworm:
+  enabled: false
+ebeecontrol:
+  enabled: false
+quack:
+  enabled: false
+ollinai:
+  enabled: false
+dashboard:
+  enabled: false
+
+# Small and valid: the window must be 10s or more, the interval 1s or more.
+# The window is 120s so that S2 still sees the first event when the second Job, which starts a pod
+# first, has sent its own (the window must be between 10s and 600s).
+correlation:
+  timeWindow: 120s
+  confidenceThreshold: 80
+  interval: 2s
+
+gateway:
+  enabled: true
+  replicas: 1
+  # The image runs as uid 65532 and the chart mounts the Secrets with mode 0440 (root group). Without
+  # fsGroup the process cannot read the tokens file or tls.key. Needed on a real cluster.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+  # Built from cmd/titanops by the workflow and loaded into kind. Never pulled.
+  image:
+    repository: titanops/gateway
+    tag: e2e
+    pullPolicy: Never
+  auth:
+    existingSecret: e2e-gateway-tokens
+    secretKey: tokens.json
+  cursorKey:
+    existingSecret: e2e-cursor-key
+    secretKey: cursor-key
+  tls:
+    # The test reaches the gateway over plain HTTP inside the cluster.
+    behindTlsProxy: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+ingest:
+  grpc:
+    enabled: true
+    trustDomain: e2e.titanops.local
+    identities:
+      - namespace: titanops
+        serviceAccount: earthworm-agent
+        module: earthworm
+      - namespace: quack-system
+        serviceAccount: quack-sa
+        module: quack
+    # Short, so that the rotation scenario sees a renewed server certificate quickly.
+    reloadInterval: 15s
+    certManager:
+      enabled: true
+      clientCertificates:
+        - name: earthworm-agent
+          serviceAccount: earthworm-agent
+          secretName: earthworm-agent-ingest-tls

@@ -40,3 +40,10 @@ condition = "AND"
 paths = ['''dashboard/src/components/ExplainView\.test\.tsx$''']
 regexTarget = "match"
 regexes = ['''tok-0123456789abcdef0123''']
+
+[[allowlists]]
+description = "Fake bearer token of the e2e verifier unit tests, value of an earlier commit (test fixture, not a credential)"
+condition = "AND"
+paths = ['''tests/e2e/internal/verify/incidents_test\.go$''']
+regexTarget = "match"
+regexes = ['''tok-for-tests-0123456789''']
