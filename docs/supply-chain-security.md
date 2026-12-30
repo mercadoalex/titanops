@@ -65,8 +65,6 @@ Comprobación rápida: `grep -rn 'uses:' .github/workflows | grep -vE '@[0-9a-f]
 
 | Id | Herramienta | Qué es | Por qué no se arregla ya |
 |---|---|---|---|
-| GO-2026-7052, GO-2026-6617, GO-2026-6612, GO-2026-6611, GO-2026-6603 | govulncheck | `golang.org/x/net` v0.17.0 (HTTP/2) vía `k8s.io/client-go` v0.29.0 en `shared/titanops-k8s` y `modules/earthworm` | El arreglo es x/net v0.60.0 (v0.64.0 para GO-2026-7052), que exige `go 1.26`. Hay que subir la directiva `go` de los 15 módulos de 1.22 a 1.26 y mover client-go |
-| GO-2024-2687 | govulncheck | Mismo módulo, versión arreglada v0.23.0 | Subir a v0.23.0 se probó: arregla este id pero deja alcanzables otros cuatro (GO-2026-4918, GO-2026-5026, GO-2026-6610 y GO-2026-5970 de `x/text`). Un parche menor empeora el resultado |
 | GHSA-587h-7wmj-h5pm | npm-audit | `launch-editor` vía `vite` 5.4.21, solo en el servidor de desarrollo, en Windows | Requiere vite >= 6.4.4 (cambio mayor de la herramienta de build) |
 | GHSA-p4f5-76q4-ffq7 | npm-audit | `vite` 5.4.21 (crítico): el servidor de desarrollo expuesto a la red permite ejecución remota de código. Solo aplica mientras corre `vite`; el bundle de producción (`dist/`) no contiene vite | Requiere vite >= 6.4.6 (cambio mayor, hay un PR abierto de Dependabot). Mitigación: `dashboard/vite.config.ts` fija `server.host` y `preview.host` en `127.0.0.1` con `strictPort`, así que el servidor no queda expuesto a la red por defecto. Caduca 2027-03-22 |
 
