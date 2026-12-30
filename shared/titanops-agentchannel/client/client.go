@@ -26,7 +26,7 @@ import (
 	events "github.com/mercadoalex/titanops/shared/titanops-events"
 )
 
-// Config configures a Client. Every field is required.
+// Config configures a Client. Every field except DisableProxy is required.
 type Config struct {
 	// Address is host:port of the core's agent channel Service.
 	Address string
@@ -38,6 +38,10 @@ type Config struct {
 	CertFile, KeyFile string
 	// CAFile is the CA bundle that signed the core's server certificate.
 	CAFile string
+	// DisableProxy makes the client connect straight to Address and ignore the proxy
+	// environment variables (HTTPS_PROXY, ALL_PROXY, NO_PROXY). By default grpc-go honors them.
+	// Use it in a cluster where the proxy variables are set but the core must be reached directly.
+	DisableProxy bool
 }
 
 // Result is the core's answer to one event.
@@ -91,7 +95,11 @@ func Dial(cfg Config) (*Client, error) {
 			return &c, nil
 		},
 	}
-	conn, err := grpc.NewClient(cfg.Address, grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)))
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg))}
+	if cfg.DisableProxy {
+		opts = append(opts, grpc.WithNoProxy())
+	}
+	conn, err := grpc.NewClient(cfg.Address, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("agent client: %w", err)
 	}
