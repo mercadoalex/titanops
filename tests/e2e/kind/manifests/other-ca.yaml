@@ -1,0 +1,35 @@
+# A second, unrelated CA (scenario 4). It lives in the cert-manager namespace, which is where a
+# ClusterIssuer reads its CA Secret. Certificates from it are well formed and carry a valid
+# looking identity, but the core does not trust this CA.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: e2e-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: e2e-other-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: e2e-other-ca
+  secretName: e2e-other-ca
+  duration: 24h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: e2e-selfsigned
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: e2e-other-ca
+spec:
+  ca:
+    secretName: e2e-other-ca

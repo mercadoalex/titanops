@@ -1,0 +1,10 @@
+# Added on top of values-e2e.yaml by scenario 8 (E2E_NETWORK_POLICY=true). Only pods of the release
+# namespace that carry the label may reach the ingest port. See docs/e2e-kind.md.
+ingest:
+  grpc:
+    networkPolicy:
+      enabled: true
+      from:
+        - podSelector:
+            matchLabels:
+              titanops.io/ingest-client: "true"

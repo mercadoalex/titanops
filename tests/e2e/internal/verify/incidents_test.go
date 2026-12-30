@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const testToken = "tok-for-tests-0123456789"
+const testToken = "e2e-test-bearer-aaaa"
 
 // fakeGateway serves the two collections the verifier reads, behind a bearer token.
 type fakeGateway struct {

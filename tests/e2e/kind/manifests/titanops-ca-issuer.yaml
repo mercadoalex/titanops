@@ -1,0 +1,12 @@
+# The chart Issuer is namespaced, so a Certificate in quack-system cannot use it. This
+# ClusterIssuer signs with a COPY of the chart's CA key pair (the Secret titanops-ingest-ca,
+# copied into the cert-manager namespace by deploy-titanops.sh). Test-only shortcut: in a real
+# installation the module's namespace would get its own Issuer, and the chart documents who may
+# mint an identity (docs/agent-channel.md).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: e2e-titanops-ca
+spec:
+  ca:
+    secretName: e2e-titanops-ca

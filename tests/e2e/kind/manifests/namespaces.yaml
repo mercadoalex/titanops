@@ -1,0 +1,41 @@
+# Namespaces and ServiceAccounts of the end-to-end test (docs/e2e-kind.md).
+# titanops/earthworm-agent and quack-system/quack-sa are mapped to modules in values-e2e.yaml.
+# titanops/intruder is NOT mapped: scenario 5 uses it to show that a valid certificate for an
+# unknown ServiceAccount is refused.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: titanops
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: quack-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: earthworm-agent
+  namespace: titanops
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: quack-sa
+  namespace: quack-system
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: intruder
+  namespace: titanops
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probe
+  namespace: titanops
+automountServiceAccountToken: false
