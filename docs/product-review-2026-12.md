@@ -1,4 +1,6 @@
-# TitanOps Portfolio Review: Architecture, UX, Security, Product Fit
+# TitanOps Product Review: Architecture, UX, Security, Product Fit
+
+> Formerly named `portfolio-review-2026-12.md`. The body keeps its original wording, where "portfolio" meant the set of modules of one product, TitanOps.
 
 Date: 2026-12-08
 Scope: `titanops`, `earthworm`, `tlapix`, `ebeecontrol`, `OllinAI-`, `quack` (read in full or in the paths that matter). Quack was added in a second pass once the repo became public. `db-sensor-operator` (Lactifluus) was added later as an umbrella candidate; see Appendix A.

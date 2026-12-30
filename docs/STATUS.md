@@ -1,8 +1,8 @@
 # TitanOps Feature Status
 
-Last reviewed: 2026-12-08, by reading the code of each repository (see [portfolio-review-2026-12.md](portfolio-review-2026-12.md)).
+Last reviewed: 2026-12-08, by reading the code of each repository (see [product-review-2026-12.md](product-review-2026-12.md)).
 
-This page says what each part of the portfolio does **today**. The vision in the README stays. This page keeps the vision and the current state apart so nobody installs an unfinished feature and trusts it.
+This page says what each part of TitanOps (the core and its modules) does **today**. The vision in the README stays. This page keeps the vision and the current state apart so nobody installs an unfinished feature and trusts it.
 
 ## Legend
 

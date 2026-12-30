@@ -172,7 +172,7 @@ Assets used in the tables below:
 
 ### B5: SaaS control plane and tenants (OllinAI)
 
-**Flow.** Browsers and customer-side agents call OllinAI (Next.js on Vercel, Lambda and DynamoDB on AWS). Rule decided in the [review](architecture-review-2026-12.md) (D6): the tenant comes from the authenticated identity, never from the request. OllinAI is in another repository; the findings below come from the [portfolio review](portfolio-review-2026-12.md) and the PR branches, not from a new audit.
+**Flow.** Browsers and customer-side agents call OllinAI (Next.js on Vercel, Lambda and DynamoDB on AWS). Rule decided in the [review](architecture-review-2026-12.md) (D6): the tenant comes from the authenticated identity, never from the request. OllinAI is in another repository; the findings below come from the [product review](product-review-2026-12.md) and the PR branches, not from a new audit.
 
 | STRIDE | Threat | Existing control | Status | Residual risk |
 |---|---|---|---|---|

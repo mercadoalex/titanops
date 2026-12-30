@@ -1,6 +1,6 @@
 apiVersion: v2
 name: titanops
-description: TitanOps Platform - Unified AiOps for Kubernetes
+description: TitanOps - one modular AiOps product for Kubernetes (core and toggleable modules)
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

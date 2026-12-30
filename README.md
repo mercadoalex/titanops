@@ -6,7 +6,7 @@
 
 > "Your observability stack tells you what's wrong. TitanOps fixes it."
 
-TitanOps is an open-source (Apache-2.0) platform of eBPF-oriented modules that plug into your existing observability stack and add a safe-action layer: kernel-level health monitoring, certificate management, deception-based threat detection, CPU scheduling, and deployment risk intelligence, correlated and, by design, acted on only with human approval. Most of this is still being built; see [STATUS](docs/STATUS.md) for what works today.
+TitanOps is one open-source (Apache-2.0) modular product. Its integrator is the `titanops` repo (module kernel, correlation engine, gateway `/v1` with authentication, mTLS agent channel, dashboard, exports). Its modules are eBPF-oriented and plug into your existing observability stack and add a safe-action layer: kernel-level health monitoring, certificate management, deception-based threat detection, CPU scheduling, and deployment risk intelligence, correlated and, by design, acted on only with human approval. Each module is developed in its own repository and can run alone. The added value is in the combination, which is mostly still planned or built but not yet measured; see [STATUS](docs/STATUS.md) for what works today. See [How to talk about TitanOps](docs/README.md#how-to-talk-about-titanops) for the vocabulary.
 
 > [!NOTE]
 > **Project status: early development, not production ready.** The text below describes the target design. Each capability is labeled by what exists today:
@@ -38,7 +38,9 @@ eBPF (kernel observation) → AI (analysis/decision) → Autonomous Action
 
 ---
 
-## The Portfolio
+## The Modules
+
+The modules are independent and complement each other. They are parts of one product, not a catalogue.
 
 | Module | Domain | What It Does (target) | Tech today | Where it stands |
 |--------|--------|-----------------------|------------|-----------------|
@@ -48,7 +50,7 @@ eBPF (kernel observation) → AI (analysis/decision) → Autonomous Action
 | [**Quack**](https://github.com/mercadoalex/quack) 🦆 | Performance | AI-powered container CPU scheduling via sched_ext | Go · C (sched_ext) · Splunk AITK optional (ONNX ⚪) | 🟢 Scheduler benchmark reported by the author; AI-driven actuation is ⚪ Planned. Needs Linux 6.12+ |
 | [**OllinAI**](https://github.com/mercadoalex/OllinAI-) 🔮 | Change Intelligence | Deployment risk scoring, DORA metrics, incident correlation, CI/CD supply chain security | TypeScript (Next.js) · AWS Lambda · Rust agent · Go adapter here | 🚧 Under construction: ingestion and scoring built; platform adapter is ⚪ Planned |
 
-Related project (not part of the platform): [Lactifluus / db-sensor-operator](https://github.com/mercadoalex/db-sensor-operator), database change-stream observability for PostgreSQL.
+Related module (developed and released on its own, not yet wired into the platform): [Lactifluus / db-sensor-operator](https://github.com/mercadoalex/db-sensor-operator), database change-stream observability for PostgreSQL.
 
 --------|--------|-------------|------|--------|
 | [**Earthworm**](https://github.com/mercadoalex/earthworm) 🪱 | Health | K8s cluster heartbeat monitoring via eBPF, anomaly detection & auto-remediation | Go · cilium/ebpf · ONNX | ✅ Active |
@@ -170,7 +172,7 @@ The hot path (inference → decision → action) **never** depends on network ca
 
 **Target: Go everywhere except Rust where eBPF demands it, TypeScript only for the dashboard.**
 
-> Today eBeeControl and OllinAI are TypeScript, and Tlapix is Rust. The Go versions of eBeeControl and OllinAI in `modules/` are ports or adapters. Moving to the target is tracked in [the portfolio review](docs/portfolio-review-2026-12.md).
+> Today eBeeControl and OllinAI are TypeScript, and Tlapix is Rust. The Go versions of eBeeControl and OllinAI in `modules/` are ports or adapters. Moving to the target is tracked in [the product review](docs/product-review-2026-12.md).
 
 | Layer | Language | Rationale |
 |-------|----------|-----------|
@@ -340,7 +342,7 @@ titanops/
 | Document | Description |
 |----------|-------------|
 | [Feature Status](docs/STATUS.md) | What is Measured, Built, or Planned today |
-| [Portfolio Review (2026-12)](docs/portfolio-review-2026-12.md) | Architecture, security, and product-fit review of all modules |
+| [Product Review (2026-12)](docs/product-review-2026-12.md) | Architecture, security, and product-fit review of TitanOps and its modules (formerly "portfolio review") |
 | [Platform Integration Plan](docs/platform-integration-plan.md) | Full strategic plan, phases, integrations, AI/ML strategy |
 | [Engineering Standards](docs/engineering-standards.md) | Code patterns, testing strategy, quality bar (inspired by Cilium, CockroachDB, NATS) |
 | [Landscape Overview](docs/landscape-overview.md) | Visual architecture diagram with Mermaid charts |
