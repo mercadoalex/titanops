@@ -246,6 +246,20 @@ func main() {
 
 `Result.Retryable` is true for `RATE_LIMITED` and `OVERLOADED` (and for the reserved `UNAVAILABLE` reason, which the core never sends). A shutdown or a broken connection is a stream error: reconnect and resend.
 
+### Use the client from another repository
+
+The reference client is a published Go module. Another repository (quack, earthworm, db-sensor-operator) imports it like this:
+
+```sh
+GOWORK=off go get github.com/mercadoalex/titanops/shared/titanops-agentchannel@v0.1.0
+```
+
+- Module path: `github.com/mercadoalex/titanops/shared/titanops-agentchannel`. Import `.../client`.
+- Tag: `shared/titanops-agentchannel/v0.1.0`. The tag name is the module directory plus the version, which is how Go finds a module in a subdirectory.
+- The module requires `shared/titanops-events` at a tagged version (`v0.2.0` or later) and has no `replace` directive. Go ignores `replace` directives of dependencies, so a relative `replace` would stop every consumer from building. `scripts/check-published-modules.sh` (CI job `published-modules`) fails if that comes back.
+- Build the consumer with `GOWORK=off` unless it is meant to use local sources, so that a stray `go.work` does not hide a resolution problem.
+- Proxies: grpc-go honors `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`. In a cluster with these set, add the core's Service name (for example `.svc`) to `NO_PROXY`, or set `client.Config.DisableProxy` to `true`. `DisableProxy` connects straight to `Address` and ignores the proxy variables. The default (`false`) keeps the proxy behavior.
+
 ### Note for Rust (tlapix)
 
 Tlapix needs its own client. It must follow the same contract: gRPC over TLS 1.3 with a client certificate, the protobuf in `proto/titanops/agent/v1/agent.proto` (generate with `tonic`/`prost`), the same retry rules, and its own port of the event validation rules. No Rust client exists yet. The clients of tlapix, quack, earthworm and db-sensor-operator are separate later pull requests in their own repositories.
