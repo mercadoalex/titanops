@@ -213,3 +213,4 @@ sí es real y puede usarse. Se hace en un PR aparte de OllinAI #7, después de f
 | ~~ADR 0004 (topología)~~ | F3.4, F3.8, F4.5 | **Decidido:** opción C por etapas, gRPC con mTLS |
 | Identidad de agentes | F3.8 | Recomendación en ADR 0004: cert-manager con identidades tipo SPIFFE, SPIRE como mejora posterior. **Valor provisional aceptado por el dueño** (cert-manager con CA local del clúster). La plantilla del chart existe pero no se probó con un cert-manager real |
 | ~~Rutas stub de OllinAI~~ | F1.3 | **Decidido:** desactivar `rules`, `bundles`, `predictions` y `residency`, y proteger `gates/deploy`, después de OllinAI #7 |
+| Software propietario (Vercel, Splunk, Dynatrace, DynamoDB) | F1.4, S2, datos de OllinAI | **Regla acordada en principio (2026-12-30):** ver [ADR 0005](adr/0005-no-proprietary-software-required.md). DynamoDB queda **abierto**: ver [evaluación de DynamoDB](dynamodb-evaluation.md) |
