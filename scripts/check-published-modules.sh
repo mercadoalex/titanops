@@ -14,7 +14,7 @@
 set -euo pipefail
 
 # Published modules: the ones another repository imports, with a tag <dir>/vX.Y.Z.
-# Add a module here when it gets its first tag. Modules not listed (cmd/titanops, correlation,
+# Add a module here when it gets its first tag. Modules not listed (cmd/titanops, cmd/titanops-mcp, correlation,
 # gateway, modules/*, shared/titanops-{ai,config,context,export,k8s,platform}) still use
 # relative replaces and are not importable from other repositories yet.
 published=(
