@@ -42,14 +42,6 @@ Every module (Go or TypeScript) follows three logical layers:
 | Engine | `internal/engine/`, `internal/scoring/` | interfaces, std, shared libs |
 | Infrastructure | `internal/adapters/`, `internal/bpf/` | anything (implements interfaces) |
 
-### TypeScript (BrainOps) Mapping
-
-| Layer | Location | May import |
-|-------|----------|-----------|
-| Interface | `src/*/types.ts`, `src/*/ports.ts` | types only |
-| Engine | `src/agent/`, `src/safety/`, `src/self-optimization/` | interfaces, no I/O packages |
-| Infrastructure | `src/db/`, `src/nats/`, `src/mcp/`, `src/ccloud/` | anything (implements interfaces) |
-
 ---
 
 ## 2. Mock/Offline Mode

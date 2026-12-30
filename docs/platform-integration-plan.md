@@ -1057,7 +1057,7 @@ Timeline:
 
 **Inspired by:** Metoro's MCP server that lets AI assistants query K8s cluster state, logs, and events.
 
-Rewrite BrainOps as a single Go MCP server that exposes TitanOps platform data to AI agents (Claude, GPT, Gemini, etc.):
+BrainOps was retired ([brainops-retired.md](brainops-retired.md)). Its successor is a single Go MCP server (open PR #12, `cmd/titanops-mcp`, mock data for now) that exposes TitanOps platform data to AI agents (Claude, GPT, Gemini, etc.):
 
 | MCP Tool | What It Exposes | Use Case |
 |----------|----------------|----------|
@@ -1069,7 +1069,7 @@ Rewrite BrainOps as a single Go MCP server that exposes TitanOps platform data t
 | `get_honeytoken_map` | Active honeytoken positions and status | AI understands deception coverage |
 | `explain_action` | Full evidence trail for any autonomous action | AI provides natural-language explanation to humans |
 
-**Implementation:** Single Go binary using `metoro-io/mcp-golang` (1.2k stars, already a proven Go MCP framework). Replaces the entire TypeScript `brainops/` directory.
+**Implementation:** Single Go binary using `metoro-io/mcp-golang` (1.2k stars, already a proven Go MCP framework). Replaced the TypeScript `brainops/` directory, which is now deleted.
 
 **Timeline:** 2-3 weeks
 
@@ -1096,7 +1096,7 @@ Target for TitanOps umbrella chart:
 
 **Timeline:** 1-2 weeks (after Helm chart stabilization)
 
-### 7.6 Kill BrainOps TypeScript (Low Priority — Replaced by 7.4)
+### 7.6 Kill BrainOps TypeScript (Done: code deleted, BrainOps retired)
 
 The TypeScript `brainops/` directory (LangGraph agent, NATS subscriber, MCP server) is eliminated by implementing 7.4 (TitanOps MCP Server in Go). This removes the last TypeScript backend from the monorepo.
 
@@ -1106,7 +1106,7 @@ The TypeScript `brainops/` directory (LangGraph agent, NATS subscriber, MCP serv
 - `brainops/src/nats/` → Kernel's event routing handles subscription
 - `brainops/src/self-optimization/` → Trainer in each module handles learning
 
-**Timeline:** After 7.4 is complete, delete `brainops/`.
+**Status (2026-12-31):** done. The TypeScript code was deleted in commit `3f60e24` and BrainOps, with its CockroachDB Cloud memory, is retired ([brainops-retired.md](brainops-retired.md)). The successor is the Go MCP server of 7.4 (open PR #12). The mapping above is historical.
 
 ---
 
@@ -1129,8 +1129,8 @@ The TypeScript `brainops/` directory (LangGraph agent, NATS subscriber, MCP serv
 | 🔴 High | 7.1 OllinAI deployment verification | 3-4 weeks | New module, fills biggest feature gap |
 | 🔴 High | 7.2 Evidence trails for all actions | 1-2 weeks | Platform-wide quality improvement |
 | 🟡 Medium | 7.3 Slack/Teams notifications with context | 1-2 weeks | User experience, reduces time-to-awareness |
-| 🟡 Medium | 7.4 TitanOps MCP Server (replaces BrainOps) | 2-3 weeks | AI integration, eliminates TypeScript |
+| 🟡 Medium | 7.4 TitanOps MCP Server (successor of the retired BrainOps) | 2-3 weeks | AI integration, eliminates TypeScript |
 | 🟡 Medium | 7.5 5-minute install goal | 1-2 weeks | Developer experience, adoption |
-| 🟢 Low | 7.6 Delete BrainOps | 1 day | Cleanup after 7.4 |
+| ✅ Done | 7.6 Delete BrainOps | 1 day | The TypeScript code was deleted (commit `3f60e24`). BrainOps is retired, see [brainops-retired.md](brainops-retired.md) |
 
 **Total Phase 7: ~8-10 weeks of work (parallelizable to ~6 weeks with 2 tracks)**

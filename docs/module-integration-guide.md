@@ -21,7 +21,7 @@ TitanOps is one modular product. Each module lives in its own repository and was
 │                                                              │
 │  Module MUST NOT:                                            │
 │  4. Know about other modules                                 │
-│  5. Talk to CockroachDB directly (that's BrainOps's job)    │
+│  5. Talk to a platform database directly                    │
 │  6. Depend on the platform to function standalone            │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -75,7 +75,7 @@ For Tlapix (Rust), the integration is a small Go sidecar or an OTEL-to-NATS brid
 | **Modules only import shared libraries** | One-way dependency: module → shared lib |
 | **Shared libraries never import modules** | Prevents circular dependencies |
 | **The event schema is versioned (protobuf)** | Module A can't break Module B by changing a field |
-| **Platform features are additive** | Module works without NATS, without BrainOps, without dashboard |
+| **Platform features are additive** | Module works without NATS, without dashboard |
 | **Config comes from environment** | Helm values → env vars → module reads. No hardcoded platform assumptions |
 | **Graceful degradation on missing platform** | If NATS_URL is empty, skip publishing — module still functions |
 
@@ -140,7 +140,7 @@ message Event {
 }
 ```
 
-If a module emits events matching this schema → the platform works (correlation, BrainOps, dashboard). If it doesn't → it still works standalone, just without cross-module intelligence.
+If a module emits events matching this schema → the platform works (correlation, dashboard). If it doesn't → it still works standalone, just without cross-module intelligence.
 
 ---
 
@@ -204,10 +204,9 @@ github.com/mercadoalex/
 │   ├── correlation/             ← Subscribes to NATS, generates incidents
 │   ├── gateway/                 ← REST API for dashboard
 │   ├── dashboard/               ← React UI
-│   ├── brainops/                ← LangGraph agent + MCP server (TypeScript)
 │   ├── proto/                   ← Event schema (protobuf) — THE CONTRACT
 │   ├── helm/                    ← Umbrella chart + module sub-charts
-│   └── infra/                   ← Terraform (EKS, CockroachDB, NATS)
+│   └── infra/                   ← Terraform (EKS, NATS)
 │
 ├── earthworm/                   ← Adds: import titanops-export, emit events
 ├── tlapix/                      ← Adds: OTLP → NATS bridge (or Go sidecar)
@@ -236,8 +235,6 @@ github.com/mercadoalex/
 |-------------------|-----------|-----------------|
 | NATS event bus | Not deployed | Module works standalone, events not published |
 | Correlation Engine | Not deployed | No cross-module incidents generated |
-| BrainOps | Not deployed | No historical reasoning, modules still act autonomously |
-| CockroachDB | Not deployed | BrainOps disabled, everything else works |
 | Dashboard | Not deployed | No UI, but all automation still functions |
 | Prometheus | Not configured | No metrics export, module still operates |
 

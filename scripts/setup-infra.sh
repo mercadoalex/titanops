@@ -24,8 +24,6 @@ EBEECONTROL="false"
 QUACK="false"
 CORRELATION="false"
 NATS="false"
-BRAINOPS="false"
-COCKROACHDB="false"
 
 # --- Layer 1: Module Selection ---
 echo "━━━ Layer 1: Modules ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -60,31 +58,6 @@ fi
 
 echo ""
 
-# --- Layer 2: Intelligence ---
-echo "━━━ Layer 2: Intelligence (BrainOps + CockroachDB) ━━━━━━━━━"
-echo "BrainOps adds persistent agent memory powered by CockroachDB."
-echo "The agent remembers past incidents, learns from resolutions,"
-echo "and makes better decisions over time."
-echo "Cost: CockroachDB free tier (\$0 up to 5GB + 50M RUs/month)"
-echo ""
-
-read -p "  🧠 Enable BrainOps + CockroachDB? [y/N]: " ans
-if [[ "$ans" =~ ^[Yy] ]]; then
-  BRAINOPS="true"
-  COCKROACHDB="true"
-  NATS="true"       # BrainOps requires NATS to subscribe to events
-  CORRELATION="true"
-
-  echo ""
-  echo "  CockroachDB configuration:"
-  read -p "    API Key (from cockroachlabs.cloud): " CRDB_API_KEY
-  read -p "    SQL password for brainops user: " CRDB_PASSWORD
-  read -p "    Monthly spend limit in cents [0=free tier]: " CRDB_SPEND
-  CRDB_SPEND=${CRDB_SPEND:-0}
-fi
-
-echo ""
-
 # --- Generate terraform.auto.tfvars ---
 TFVARS_FILE="infra/terraform.auto.tfvars"
 
@@ -104,21 +77,7 @@ enable_correlation = $CORRELATION
 # Cross-module coordination
 enable_nats = $NATS
 
-# Layer 2: Intelligence
-enable_brainops    = $BRAINOPS
-enable_cockroachdb = $COCKROACHDB
 EOF
-
-# Add CockroachDB sensitive vars if enabled
-if [[ "$COCKROACHDB" == "true" ]]; then
-  cat >> "$TFVARS_FILE" <<EOF
-
-# CockroachDB configuration
-cockroachdb_api_key      = "$CRDB_API_KEY"
-cockroachdb_sql_password = "$CRDB_PASSWORD"
-cockroachdb_spend_limit  = $CRDB_SPEND
-EOF
-fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
@@ -127,7 +86,6 @@ echo ""
 echo "Summary:"
 echo "  Modules:  Earthworm=$EARTHWORM  Tlapix=$TLAPIX  eBeeControl=$EBEECONTROL  Quack=$QUACK"
 echo "  Platform: NATS=$NATS  Correlation=$CORRELATION"
-echo "  Intelligence: BrainOps=$BRAINOPS  CockroachDB=$COCKROACHDB"
 echo ""
 echo "Next steps:"
 echo "  cd infra"
