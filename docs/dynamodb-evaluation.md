@@ -16,8 +16,11 @@ in three ways:
    (decision S1).
 2. DynamoDB is not a convenience wrapper. The data model, the processing pipeline and the cost model of OllinAI
    were designed around it.
-3. ADR 0003 already allows AWS-native services "at the edges, behind a thin interface". That does not cover a
-   database that 44 non-test source files (53 with tests) call directly.
+3. ADR 0003 section 2 allows AWS-native services "at the edges, behind a thin interface". The edges list (S3, SQS,
+   EventBridge, KMS, DNS, CDN) names no database, so it does not cover one that 46 non-test source files (53 with
+   tests) call directly. ADR 0003 section 5 (Proposed) goes further: it makes PostgreSQL the primary store, keeps
+   OllinAI on DynamoDB only until a decision gate and behind a repository interface, rejects "Keep DynamoDB
+   everywhere", and calls DynamoDB "the real lock-in".
 
 The owner asked for a fair evaluation. This document gives the facts, the status quo plus four options, a recommendation, and the
 list of things only the owner can decide. It does not pick for the owner.
@@ -58,12 +61,12 @@ Key shapes found in code (`src/lib/dynamo/tenant-scope.ts`, route handlers and L
 | Deduplicate webhooks | `src/app/api/webhooks/deployments/route.ts:182` (`GSI3-Deduplication`) | GSI query |
 | Incidents in a time window | `GSI1-TimeRange`, 9 uses in non-test `src/` (11 with tests) | GSI range query |
 | Create integration and audit entry atomically | `src/app/api/integrations/route.ts` | `TransactWriteItems` across two tables |
-| Guard against overwrites | 33 non-test source files use `ConditionExpression` | Conditional writes |
+| Guard against overwrites | 34 non-test source files use `ConditionExpression` | Conditional writes |
 | Counters and partial updates | 7 non-test files use `UpdateExpression` | `UpdateItem` |
 | Discover every tenant, then archive old data | `src/lambdas/retention-archiver/handler.ts` (`ScanCommand` on `config`, `events` and `incidents`, lines 135, 239, 291) | Full-table `Scan` |
 | Password reset token expiry | `src/lib/auth/users.ts:239` writes a `TTL` attribute on the reset-token item in the `config` table (`TableNames.CONFIG`) | Item TTL. No `ttl` block exists in the Terraform, so whether TTL is enabled on the deployed `config` table is unverified |
 
-There is no repository layer. 44 non-test source files (53 with the 9 tests under `src/`) import `@aws-sdk/lib-dynamodb` or `@/lib/dynamo`: route
+There is no repository layer. 46 non-test source files (53 with the 7 tests under `src/`) import `@aws-sdk/lib-dynamodb` or `@/lib/dynamo`: route
 handlers, pages, six Lambdas, the metrics computers, authentication and middleware. The only abstraction is
 `withTenantScope` in `src/lib/dynamo/tenant-scope.ts`, which builds tenant-prefixed keys but still returns
 DynamoDB command inputs. 28 test files under `tests/` also reference the Dynamo module.
@@ -105,8 +108,9 @@ step is needed whichever option wins.
   audit, metrics).
 - A PostgreSQL implementation is the default, used by the open-source distribution and by tests.
 - A DynamoDB implementation stays for the hosted SaaS, if measurements justify running two implementations.
-- Fits ADR 0003 (AWS-native at the edge behind an interface) and ADR 0005 (proprietary only as an optional
-  adapter).
+- Fits ADR 0005 (proprietary only as an optional adapter). It is not covered by the ADR 0003 edges clause, which
+  names no database. ADR 0003 section 5 uses the interface so the store can change, not to keep DynamoDB as a
+  long-term adapter, so a retained DynamoDB implementation would need its own justification.
 
 ### Option B: PostgreSQL only
 
@@ -164,7 +168,7 @@ No option D candidate beats PostgreSQL for this workload on the facts available.
 | Tenant isolation | As today, application enforced | Good. RLS on the default, key prefix on DynamoDB | Good. RLS in the database | As today, application enforced | As today, application enforced |
 | Operations cost | Lowest: no database servers to patch, back up or size | Highest: two implementations to run and test | Medium: someone patches, backs up and monitors PostgreSQL, or buys it managed | High if self-run | High |
 | Query needs (correlation, DORA joins, ad hoc reports) | As today. Joins in code, `Scan` for tenant discovery | Joins on the default. Same limits as today on DynamoDB | Best. Joins and aggregates are native | As today. Joins done in code | Weak |
-| Migration effort and risk | None | Medium. Interface first, new implementation second, old one kept | Highest of the two main options: all 44 non-test files change and data moves | Low for code, high for the engine risk | High |
+| Migration effort and risk | None | Medium. Interface first, new implementation second, old one kept | Highest of the two main options: all 46 non-test files change and data moves | Low for code, high for the engine risk | High |
 | Volume and performance | Unknown, but scales without tuning | Unknown for both. Needs measurement | Unknown. Likely adequate at current volumes, but not shown | As DynamoDB | Good at very large scale, which we do not have |
 | Team size | Easiest: one data path, no database operations | Hardest for a small team: two data paths | One engine to learn. Matches the in-cluster product | Depends | Hard |
 | SaaS on AWS reality | Best fit today | Best fit: AWS-native where it pays, open elsewhere | Fine. Aurora or RDS PostgreSQL is AWS-native hosting of an open engine | Poor | Poor |
@@ -175,7 +179,7 @@ No option D candidate beats PostgreSQL for this workload on the facts available.
 This is a recommendation, with the uncertainty stated. The owner decides.
 
 1. **Do now, under any option: put a repository interface in front of DynamoDB.** Define one interface per
-   aggregate, move the 44 non-test files that call it behind it, and keep DynamoDB as the only implementation. This changes no
+   aggregate, move the 46 non-test files that call it behind it, and keep DynamoDB as the only implementation. This changes no
    behavior, removes `withTenantScope` returning raw DynamoDB inputs, and makes both A and B possible. It is the
    only step that does not depend on the answer.
 2. **Treat PostgreSQL as the target default** (Option A as the working plan, Option B as where it ends if
@@ -184,6 +188,9 @@ This is a recommendation, with the uncertainty stated. The owner decides.
    relational queries with four secondary indexes; the `Scan` in the archiver, the single-table `config`
    design and the cross-table transaction are workarounds that PostgreSQL does not need; and the open-source
    user needs a store that runs in their cluster, which DynamoDB cannot do.
+   Note on independence: this recommendation matches ADR 0003 section 5, which is itself Proposed and predates this
+   evaluation. The evaluation is therefore not an independent check of the PostgreSQL lean, and the owner should
+   weigh it as a confirmation of existing direction, not as new evidence.
 3. **Do not rule DynamoDB out for the hosted SaaS yet.** Its real advantages are scale-to-zero cost and no
    database operations. Those matter when the team is one to three people and traffic is small. Whether the
    advantage is worth maintaining a second implementation depends on numbers we do not have (section 8).
@@ -217,7 +224,7 @@ These steps are ordered so each is safe to stop after.
 6. Only after the gate, decide the queue and processing path (SQS, EventBridge, Lambda versus NATS and
    workers), because the database choice changes how events are triggered.
 
-Effort is not estimated here. Step 2 touches 44 non-test files (53 with tests) and is the bulk of the work. A first estimate should come
+Effort is not estimated here. Step 2 touches 46 non-test files (53 with tests) and is the bulk of the work. A first estimate should come
 from the access-pattern inventory.
 
 ## 8. What to measure, and the decision gate
@@ -264,5 +271,5 @@ exception process, with an expiry date.
 - Whether any other part of OllinAI reads DynamoDB directly from outside `src/` (scripts, notebooks, ML jobs).
   `scripts/` has demo and backup scripts (`scripts/dynamodb-backup.sh`) that were not reviewed in depth.
 - The deployed state. This review read code and Terraform on `main`, not the AWS account.
-- The effort of the interface step. The count of 44 non-test files is a lower bound on the touched code. Tests and
+- The effort of the interface step. The count of 46 non-test files is a lower bound on the touched code. Tests and
   Lambdas add more.

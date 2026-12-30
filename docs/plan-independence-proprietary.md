@@ -175,18 +175,18 @@ interfaz).
 ### P6. OllinAI: interfaz de repositorio (DynamoDB)
 
 Es el **prerrequisito común** de cualquier opción de [la evaluación](dynamodb-evaluation.md) y no cambia el comportamiento.
-Hechos verificados: 44 archivos de `src/` que no son pruebas (53 con las 9 pruebas dentro de `src/`) llaman a DynamoDB directamente, sin capa de repositorio. Hay 5 nombres en
+Hechos verificados: 46 archivos de `src/` que no son pruebas (53 con las 7 pruebas dentro de `src/`) llaman a DynamoDB directamente, sin capa de repositorio. Hay 5 nombres en
 `TableNames` y las tablas `attestations` y `ml` están en Terraform. Hay 4 índices secundarios y 3 `Scan` en el archivador de
 retención. El disparador de streams está desactivado. El Terraform no define TTL, aunque `users.ts:239` escribe un TTL en la tabla `config` (token de restablecimiento).
 
 | Id | Tarea | Criterio de aceptación | Tamaño |
 |---|---|---|---|
 | P6.1 | Inventario de patrones de acceso (consulta, tabla, índice, frecuencia, consistencia, transacción). Entrada de la puerta de decisión | Documento o script revisado. Parte de la sección 2.2 de la evaluación | S |
-| P6.2 | Una interfaz por agregado. `withTenantScope` (`src/lib/dynamo/tenant-scope.ts`) deja de devolver entradas crudas de DynamoDB | Los 44 archivos de producción que llaman a DynamoDB usan la interfaz. DynamoDB es la única implementación | L (el grueso del trabajo; la evaluación no lo estima) |
+| P6.2 | Una interfaz por agregado. `withTenantScope` (`src/lib/dynamo/tenant-scope.ts`) deja de devolver entradas crudas de DynamoDB | Los 46 archivos de producción que llaman a DynamoDB usan la interfaz. DynamoDB es la única implementación | L (el grueso del trabajo; la evaluación no lo estima) |
 | P6.3 | Suite de pruebas de conformidad contra la interfaz, sobre las 28 pruebas actuales de `tests/` | Pasa con DynamoDB. Reutilizable por otra implementación | M |
 | P6.4 | Comprobar si la tabla `config` desplegada tiene TTL activo (ahí se guardan los tokens de restablecimiento) | Hecho confirmado por consulta a la tabla real | S |
 
-**Riesgos:** los 44 archivos incluyen 6 Lambdas, así que el cambio cruza el servidor web y el procesamiento. La
+**Riesgos:** los 46 archivos incluyen 6 Lambdas, así que el cambio cruza el servidor web y el procesamiento. La
 estimación de P6.2 queda abierta hasta terminar P6.1.
 
 ### P8. Datos: decisión y migración (después de la puerta)
