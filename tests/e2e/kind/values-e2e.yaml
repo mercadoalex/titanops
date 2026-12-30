@@ -20,14 +20,23 @@ dashboard:
   enabled: false
 
 # Small and valid: the window must be 10s or more, the interval 1s or more.
+# The window is 120s so that S2 still sees the first event when the second Job, which starts a pod
+# first, has sent its own (the window must be between 10s and 600s).
 correlation:
-  timeWindow: 60s
+  timeWindow: 120s
   confidenceThreshold: 80
   interval: 2s
 
 gateway:
   enabled: true
   replicas: 1
+  # The image runs as uid 65532 and the chart mounts the Secrets with mode 0440 (root group). Without
+  # fsGroup the process cannot read the tokens file or tls.key. Needed on a real cluster.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
   # Built from cmd/titanops by the workflow and loaded into kind. Never pulled.
   image:
     repository: titanops/gateway

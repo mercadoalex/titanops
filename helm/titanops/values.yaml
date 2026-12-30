@@ -135,6 +135,11 @@ ingest:
 gateway:
   enabled: true
   replicas: 1
+  # Pod securityContext of the gateway (the core). Empty by default, so nothing is rendered.
+  # The Secret volumes are mounted with mode 0440 (root:root without fsGroup), and the image runs as
+  # uid 65532, so a pod that mounts the tokens or the TLS Secrets needs fsGroup to read them, for
+  # example {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532}.
+  podSecurityContext: {}
   # API authentication. The gateway refuses to start without tokens (it fails closed).
   # Create a Secret holding a JSON list of {"id","role","sha256"} entries, where sha256 is
   # the hex SHA-256 of each token and role is "viewer" or "operator". See docs/gateway-auth.md.

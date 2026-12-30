@@ -120,7 +120,7 @@ record() { # record NAME PASS|FAIL|SKIP DETAIL
   info "RESULT $2 $1: $3"
 }
 
-# Prints the results table and appends it to the Actions step summary. Returns 1 on any FAIL.
+# Prints the results table and appends it to the Actions step summary. Returns 1 on any FAIL or on a SKIP that fails the run.
 summarize() {
   local rc=0 name status detail
   [ -f "$E2E_OUT/results.tsv" ] || { echo "no results recorded"; return 1; }
@@ -136,6 +136,8 @@ summarize() {
   cat "$E2E_OUT/summary.md"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$E2E_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
   if cut -f2 "$E2E_OUT/results.tsv" | grep -qx FAIL; then rc=1; fi
+  # A scenario that was requested and ended SKIP fails the run unless the SKIP was allowed.
+  if [ -f "$E2E_OUT/skip-fails-run" ]; then echo "failing the run: $(cat "$E2E_OUT/skip-fails-run")"; rc=1; fi
   return "$rc"
 }
 

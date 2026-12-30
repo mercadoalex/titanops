@@ -96,6 +96,30 @@ func TestChartAgentChannelIsOffByDefault(t *testing.T) {
 	}
 }
 
+// gateway.podSecurityContext is empty by default, which renders no pod securityContext. When set
+// (the Secret volumes are 0440 and the image runs as 65532, so fsGroup is needed) it is rendered
+// on the gateway pod.
+func TestChartGatewayPodSecurityContext(t *testing.T) {
+	podSpec := func(docs []map[string]any) map[string]any {
+		for _, d := range docs {
+			if d["kind"] == "Deployment" && strings.HasSuffix(get2(d, "metadata", "name").(string), "-gateway") {
+				m, _ := get2(d, "spec", "template", "spec").(map[string]any)
+				return m
+			}
+		}
+		t.Fatal("no gateway Deployment")
+		return nil
+	}
+	if sc, ok := podSpec(renderAny(t))["securityContext"]; ok {
+		t.Errorf("the default render has a pod securityContext: %v", sc)
+	}
+	set := podSpec(renderAny(t, "--set", "gateway.podSecurityContext.fsGroup=65532", "--set", "gateway.podSecurityContext.runAsUser=65532"))
+	sc, _ := set["securityContext"].(map[string]any)
+	if sc["fsGroup"] != 65532 || sc["runAsUser"] != 65532 {
+		t.Errorf("securityContext = %v, want fsGroup and runAsUser 65532", sc)
+	}
+}
+
 func TestChartAgentChannelEnvIsReadByTheBinaryAndStartsIt(t *testing.T) {
 	known := knownEnvNames(t)
 	for _, args := range [][]string{append(append([]string{}, ingestOn...), "--set", "ingest.grpc.tls.existingSecret=my-tls"), withCertManager()} {

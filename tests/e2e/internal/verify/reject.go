@@ -67,6 +67,10 @@ func expectRejectCmd(ctx context.Context, fs *flag.FlagSet, args []string, _ io.
 	want := fs.String("want", "", "how the core must refuse: handshake or permission_denied")
 	timeout := fs.Duration("timeout", 30*time.Second, "total time, retrying while the core is unreachable")
 	retry := fs.Duration("retry-interval", time.Second, "wait before trying again when the core is unreachable")
+	node := fs.String("subject-node", "", "subject node of the probe event (default: only the namespace e2e-reject)")
+	pod := fs.String("subject-pod", "", "subject pod of the probe event")
+	ns := fs.String("subject-namespace", "", "subject namespace of the probe event")
+	claim := fs.String("claim-module", "", "module written into source.module of the probe event (default e2e)")
 	if err := parse(fs, args); err != nil {
 		return "", "", err
 	}
@@ -83,6 +87,11 @@ func expectRejectCmd(ctx context.Context, fs *flag.FlagSet, args []string, _ io.
 	if *want == classPermissionDenied && cf.cert == "" {
 		return name, "", usagef("--want permission_denied needs a client certificate")
 	}
+	subj := events.Subject{Node: *node, Pod: *pod, Namespace: *ns}
+	if subj == (events.Subject{}) {
+		subj.Namespace = "e2e-reject"
+	}
+	module := moduleClaim(*claim)
 	tlsCfg, err := cf.serverTLS()
 	if err != nil {
 		return name, "", failf("%v", err)
@@ -106,7 +115,7 @@ func expectRejectCmd(ctx context.Context, fs *flag.FlagSet, args []string, _ io.
 	defer cancel()
 	var last string
 	for {
-		class, detail, accepted := probeOnce(ctx, cf.addr, tlsCfg, !cf.useProxy)
+		class, detail, accepted := probeOnce(ctx, cf.addr, tlsCfg, !cf.useProxy, module, subj)
 		switch {
 		case accepted:
 			return name, "", failf("the core accepted the event, expected a %s refusal", *want)
@@ -125,7 +134,7 @@ func expectRejectCmd(ctx context.Context, fs *flag.FlagSet, args []string, _ io.
 
 // probeOnce makes one connection, sends one event and returns the class of the refusal.
 // accepted is true if the core took the event.
-func probeOnce(ctx context.Context, addr string, tlsCfg *tls.Config, direct bool) (class, detail string, accepted bool) {
+func probeOnce(ctx context.Context, addr string, tlsCfg *tls.Config, direct bool, module string, subj events.Subject) (class, detail string, accepted bool) {
 	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg))}
 	if direct {
 		opts = append(opts, grpc.WithNoProxy())
@@ -145,8 +154,8 @@ func probeOnce(ctx context.Context, addr string, tlsCfg *tls.Config, direct bool
 	ev := events.Event{
 		SchemaVersion: events.SchemaVersion, ID: events.NewUUIDv7(), Time: time.Now(),
 		Type: "e2e.rejected", Severity: events.SeverityHigh,
-		Source:  events.Source{Module: "e2e", Instance: "e2e-verifier"},
-		Subject: events.Subject{Namespace: "e2e-reject"},
+		Source:  events.Source{Module: module, Instance: "e2e-verifier"},
+		Subject: subj,
 	}
 	// A failed Send only says that the stream is gone; Recv has the reason.
 	sendErr := stream.Send(&agentv1.IngestRequest{Seq: 1, Payload: &agentv1.IngestRequest_Event{Event: events.ToProto(ev)}})

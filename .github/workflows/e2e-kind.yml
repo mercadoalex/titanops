@@ -24,6 +24,10 @@ on:
         description: "Also run scenario 8 (NetworkPolicy, with an enforcement control)"
         type: boolean
         default: false
+      allow_skip_network_policy:
+        description: "With network_policy: accept a SKIP of scenario 8 (cluster does not enforce NetworkPolicy) instead of failing the run"
+        type: boolean
+        default: false
       keep_cluster:
         description: "Do not delete the kind cluster at the end (useful on self-hosted runners only)"
         type: boolean
@@ -60,6 +64,7 @@ jobs:
       E2E_DIAGNOSTICS: ${{ github.workspace }}/e2e-diagnostics
       # Inputs are empty on schedule and push, which means false.
       E2E_NETWORK_POLICY: ${{ github.event.inputs.network_policy == 'true' && 'true' || 'false' }}
+      E2E_ALLOW_SKIP_NETWORK_POLICY: ${{ github.event.inputs.allow_skip_network_policy == 'true' && 'true' || 'false' }}
       E2E_KEEP_CLUSTER: ${{ github.event.inputs.keep_cluster == 'true' && 'true' || 'false' }}
     steps:
       - name: Check out

@@ -58,6 +58,8 @@ The chart also needs exactly one of `ingest.grpc.tls.existingSecret` and `ingest
 
 ## Probes
 
+`gateway.podSecurityContext` (default `{}`, nothing rendered) sets the pod `securityContext` of the gateway. The chart mounts the token and TLS Secrets with mode `0440` and the image runs as uid 65532, so a pod that mounts them needs `fsGroup: 65532` to read the files (`runAsNonRoot`, `runAsUser` and `runAsGroup` are usually set with it). The kind end-to-end values do this ([e2e-kind](e2e-kind.md)).
+
 The gateway Deployment uses `GET /livez` for liveness and `GET /readyz` for readiness (`tcpSocket` for both when `gateway.tls.clientCAKey` is set, because the kubelet cannot present a client certificate). `/readyz` is `503` until the process finished starting and again once a shutdown begins. `/healthz` is a deprecated alias of `/livez`, kept for one release.
 
 ## OllinAI

@@ -52,7 +52,7 @@ The workflow is `.github/workflows/e2e-kind.yml`, named **E2E kind (agent channe
 
 | Trigger | Detail |
 |---|---|
-| Manual (`workflow_dispatch`) | Input `network_policy` (boolean, default false): also run S8. Input `keep_cluster` (boolean, default false): do not delete the kind cluster at the end. Useful on self-hosted runners only, a hosted runner is discarded anyway |
+| Manual (`workflow_dispatch`) | Input `network_policy` (boolean, default false): also run S8. Input `allow_skip_network_policy` (boolean, default false): with `network_policy`, a SKIP of S8 does not fail the run. Input `keep_cluster` (boolean, default false): do not delete the kind cluster at the end. Useful on self-hosted runners only, a hosted runner is discarded anyway |
 | Push | Branch `feat/e2e-kind-agent-channel`, only when files change under `.github/workflows/e2e-kind.yml`, `tests/e2e/**`, `helm/titanops/**`, `shared/titanops-agentchannel/**`, `cmd/titanops/**`, `scripts/e2e-kind.sh` or `scripts/install-verified.sh` |
 | Schedule | Every day at 04:07 UTC |
 
@@ -90,18 +90,22 @@ It needs `docker`, `kind`, `kubectl`, `helm`, `jq`, `openssl`, `envsubst` and `c
 
 ## Scenarios
 
-Subjects are separate per scenario. The incident API cannot filter by subject, so scenarios are isolated with `--detected-after` timestamps. Correlation uses a 60 s window, a 2 s interval and a confidence threshold of 80 (`tests/e2e/kind/values-e2e.yaml`).
+Subjects are separate per scenario. The incident API cannot filter by subject, so scenarios are isolated with `--detected-after` timestamps. Correlation uses a 120 s window, a 2 s interval and a confidence threshold of 80 (`tests/e2e/kind/values-e2e.yaml`).
 
 | ID | What it does | Passes when |
 |---|---|---|
 | S1 | Waits for the core rollout, then asks `/readyz` | The rollout finishes within 180 s and `/readyz` answers within 90 s |
-| S2 | earthworm and quack each send one event for subject A. Each claims the other module in the event body | `GET /v1/incidents` returns, within 90 s, an incident detected after the start with the module set exactly `earthworm,quack`. A core that trusted the body claim would give a different set |
+| S2 | earthworm and quack each send one event for subject A. Both claim `tlapix` in the event body, a module that is neither identity | `GET /v1/incidents` returns, within 90 s, an incident detected after the start with the module set exactly `earthworm,quack`, and no incident contains `tlapix` (`--claimed-module tlapix`). A core that trusted the body claim would see one module, form no incident or one with `tlapix`, and S2 would fail |
 | S3 | A client with no certificate connects | Refused at the handshake, and the core log has `class=no_client_certificate` |
 | S4 | A client with a certificate for the earthworm identity signed by another CA | Refused at the handshake, and the core log has `class=unknown_authority` |
 | S5 | A valid certificate of the right CA for `titanops/intruder` | `PERMISSION_DENIED`, and the core log has `identity rejected` |
-| S6 | quack alone sends an event for subject B, then the test watches for 20 s | No incident and no action (`/v1/actions`) appeared since the start of S3, which also covers events of the refused clients. A listing error counts as a failure, not as silence |
+| S6 | The three refused clients (no certificate, other CA, unknown ServiceAccount) each send an event for subject B that claims `earthworm`, then quack, accepted, sends an event for the same subject B, then the test watches for 20 s | Each probe is refused as in S3 to S5. No incident and no action (`/v1/actions`) appeared since the start of S3. A refused event kept by the core would sit in the 120 s window with quack's event for subject B and form an incident `earthworm,quack`. S3 to S5 use the same subject and claim. A listing error counts as a failure, not as silence |
 | S7 | Delete the quack client Secret, wait for cert-manager to reissue (up to 180 s), send an event. Then delete the server Secret `titanops-ingest-tls` and poll the serial that a handshake presents (up to 240 s), then send an event again | The client serial changes and the new certificate is accepted. The server serial changes (the core reloads within `reloadInterval`, 15 s, after the kubelet projects the Secret) and a client is still accepted |
-| S8 | Only with `network_policy` or `--network-policy`. Upgrade the release with `values-networkpolicy.yaml`. Control first: a pod without the allowed label tries to reach the ingest port | **PASS** only if the unlabelled pod is blocked, a labelled pod connects and an earthworm event from a labelled pod is accepted. **SKIP** if the unlabelled pod can connect, because then the cluster does not enforce NetworkPolicy and nothing is claimed. Without the input, S8 is also reported as SKIP |
+| S8 | Only with `network_policy` or `--network-policy`. Upgrade the release with `values-networkpolicy.yaml`. Control first: a pod without the allowed label tries to reach the ingest port | **PASS** only if the unlabelled pod is blocked, a labelled pod connects and an earthworm event from a labelled pod is accepted. **SKIP** if the unlabelled pod can connect, because then the cluster does not enforce NetworkPolicy and nothing is claimed. Without the input, S8 is also reported as SKIP. With the input and a SKIP because the cluster does not enforce NetworkPolicy, the run fails (`::error::`), unless `allow_skip_network_policy` is true (then `::warning::` and the SKIP stays in the table) |
+
+## Chart change: `gateway.podSecurityContext`
+
+The core image runs as uid 65532 and the chart mounts the token and TLS Secrets with `defaultMode: 0440`. The kubelet creates those files as root:root, so without `fsGroup` the process is in the "other" class and cannot read them, and the core would fail at start. The chart had no pod `securityContext`. The new value `gateway.podSecurityContext` (default `{}`, rendered with `with`, so the default render is byte-identical) fills it. `values-e2e.yaml` sets `runAsNonRoot`, `runAsUser`, `runAsGroup` and `fsGroup` to 65532 (`values-networkpolicy.yaml` is applied on top of it and inherits this). A chart test proves the default render has no `securityContext` and that setting the value renders it. The verifier Jobs do not need it: their Secret volumes use the default mode 0644 and the pod runs as 65532.
 
 ## Pins and supply chain
 
@@ -120,6 +124,6 @@ Unproven until the first run on Actions:
 Known weaknesses:
 
 - The CA key pair copy in the `cert-manager` namespace is a test shortcut (see above).
-- The S8 self-check depends on the CNI. kindnet enforcing NetworkPolicy is not assumed. If the control shows no enforcement, S8 reports SKIP.
+- The S8 self-check depends on the CNI. kindnet enforcing NetworkPolicy is not assumed. If the control shows no enforcement, S8 reports SKIP, and the run fails when S8 was requested, unless `allow_skip_network_policy` is set.
 - One node, one core replica, 2 s correlation interval. This is faster than a real installation.
 - The incident API hides the subject and the trust level, so a wrong subject match or trust level would not fail the run. The module set is the strongest check available there.

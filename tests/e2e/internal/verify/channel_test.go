@@ -1,6 +1,8 @@
 package verify
 
 import (
+	"bytes"
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -248,4 +250,42 @@ func TestEmitFailsWhenTheCoreRefusesTheEvent(t *testing.T) {
 	code, line := run(t, cat([]string{"emit", "--scenario", "refused", "--type", "NOT A TYPE", "--timeout", "20s"},
 		c.agentFlags("titanops", "earthworm-agent"), subject())...)
 	wantFail(t, code, line, "refused", "the core refused the event: INVALID_EVENT")
+}
+
+// A non-retryable refusal must end emit at once. The context is short on purpose: if the loop
+// started to retry a refusal, the run would end at the context deadline and the test fails on
+// the elapsed time instead of hanging until the test binary's own timeout.
+func TestEmitRefusalFailsFast(t *testing.T) {
+	c := startChannel(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	var out, errb bytes.Buffer
+	args := cat([]string{"emit", "--scenario", "refused-fast", "--type", "NOT A TYPE", "--timeout", "60s"},
+		c.agentFlags("titanops", "earthworm-agent"), subject())
+	start := time.Now()
+	code := Run(ctx, args, &out, &errb)
+	elapsed := time.Since(start)
+	line := strings.TrimSpace(out.String())
+	if elapsed > 4*time.Second {
+		t.Fatalf("emit took %s to give up on a refused event (it retried?): %q", elapsed, line)
+	}
+	wantFail(t, code, line, "refused-fast", "the core refused the event: INVALID_EVENT")
+}
+
+// The refused-client probe can target a chosen subject, so that a leak of a refused event would
+// share a subject with an accepted one. A core that accepted it (the case below) shows the event.
+func TestExpectRejectProbeUsesTheGivenSubject(t *testing.T) {
+	c := startChannel(t)
+	code, line := run(t, cat([]string{"expect-reject", "--scenario", "subject", "--want", "handshake", "--timeout", "20s",
+		"--claim-module", "earthworm", "--subject-node", "n-b", "--subject-pod", "p-b", "--subject-namespace", "ns-b"},
+		c.agentFlags("titanops", "earthworm-agent"))...)
+	wantFail(t, code, line, "subject", "the core accepted the event")
+	deadline := time.Now().Add(5 * time.Second)
+	for c.sink.count() < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := c.sink.snapshot()
+	if len(got) != 1 || got[0].Subject.Node != "n-b" || got[0].Subject.Pod != "p-b" || got[0].Subject.Namespace != "ns-b" {
+		t.Fatalf("delivered: %+v", got)
+	}
 }
