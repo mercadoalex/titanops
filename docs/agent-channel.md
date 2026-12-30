@@ -1,6 +1,6 @@
 # Agent channel
 
-How node agents and sibling modules send events to the core. Status: 🟡 **Built, not run in a cluster.** The code lives on branch `feat/f3-8-agent-channel` (not pushed, not merged). No cluster, no real cert-manager and no real module client have touched it. See [What is not proven](#what-is-not-proven). Nothing on this page is 🟢.
+How node agents and sibling modules send events to the core. Status: 🟡 **Built, not run in a cluster.** The code lives on branch `feat/f3-8-agent-channel` (not pushed, not merged). No cluster, no real cert-manager and no real module client have touched it. See [What is not proven](#what-is-not-proven). A kind end-to-end workflow now exists ([e2e-kind](e2e-kind.md)), but it has **never run**, so nothing on this page is 🟢.
 
 Decision: [ADR 0004](adr/0004-core-topology.md) (gRPC with mutual TLS, certificates from cert-manager, SPIFFE-shaped identities). Threat model: [B1](threat-model.md#3-b1-node-agent-to-core). Trust boundaries: [architecture §3](architecture.md#3-trust-boundaries-and-agent-identity). Settings: [configuration](configuration.md#agent-channel). Event contract: [f2-contract-plan](f2-contract-plan.md) and [proto/README.md](../proto/README.md). Module authors: [module-integration-guide](module-integration-guide.md) describes the older module-side steps and does not cover this channel.
 
@@ -426,12 +426,12 @@ At shutdown the core logs the totals of the counters.
 
 ## What is not proven
 
-- **No cluster run.** Everything was tested in processes with generated certificates.
-- **No real cert-manager.** The Issuer and Certificate YAML is rendered, not applied. Field names follow the cert-manager v1 API and are not validated against the CRDs.
-- **No real module client.** The clients of tlapix, quack, earthworm and db-sensor-operator do not exist yet. Only the reference Go client was tested.
+- **No cluster run.** Everything was tested in processes with generated certificates. A kind workflow with real cert-manager is written ([e2e-kind](e2e-kind.md)) and has not run yet. Until a green run is linked, this item stays open.
+- **No real cert-manager.** The Issuer and Certificate YAML is rendered, not applied. The kind workflow would apply it (cert-manager v1.22.0), and has not run. Field names follow the cert-manager v1 API and are not validated against the CRDs.
+- **No real module client.** The clients of tlapix, quack, earthworm and db-sensor-operator do not exist yet. Only the reference Go client was tested. The kind workflow also uses only the reference client, in a verifier image, so it will not change this item (earthworm has no gRPC client yet, quack's runtime needs privileged BPF).
 - **No load test.** The defaults are starting values.
-- **NetworkPolicy enforcement** depends on the CNI and is untested.
-- **Secret projection delay** for rotation (about a minute) is assumed, not measured.
+- **NetworkPolicy enforcement** depends on the CNI and is untested. Scenario S8 of the kind workflow checks enforcement first and reports SKIP if the cluster does not enforce it. It has not run.
+- **Secret projection delay** for rotation (about a minute) is assumed, not measured. Scenario S7 of the kind workflow would measure it. It has not run.
 - **Metrics** are counters in memory with no endpoint.
 
 What is tested (unit and integration tests under `-race`, in `shared/titanops-agentchannel` and `cmd/titanops`): a fake agent without a certificate is rejected at the TLS handshake (the plan's acceptance criterion for F3.8); a certificate from another CA, an expired one and a server-only one are rejected; 16 identity policy cases; module, instance and trust overrides; replay; oversize; flood; rate buckets; full queue without blocking; stream caps, idle and lifetime limits; TLS 1.2, plain TCP and plain gRPC rejected; graceful and forced shutdown; TLS reload including CA added and removed; fail-closed start; a fuzz test of the SAN parser; the reference client; the end-to-end path with the real correlation engine; the chart render. A mutation script (`scripts/mutation-check-agentchannel.py`, not in CI, about 10 minutes) ran 59 mutants of the guards: 56 were killed and 3 survive as documented equivalents (`reload-config-used`, `uri-scheme`, `checkwire`). The 11 added after the first review cover the connection caps, the idle connection, the replay cache bookkeeping, the default rates against the replay cache, the stream rate default, the capacity warning, the shutdown budget and the CA rotation policy of the chart.
