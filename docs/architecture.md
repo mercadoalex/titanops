@@ -125,7 +125,7 @@ flowchart TB
 
 What exists today is in section 7. Short version: the correlation engine, the gateway, the exporters and the guards exist as
 libraries or partial code. **The ingest channel, the approval queue, PostgreSQL, the MCP action server and every actuator do not
-exist yet.**
+exist yet.** A read-only MCP server exists (`cmd/titanops-mcp`, 🟡 built, [mcp-server](mcp-server.md)): it reads the gateway `/v1` API with a viewer token and cannot act. The diagram box "MCP action server" stays planned, because it is the part that proposes actions (F4).
 
 ---
 

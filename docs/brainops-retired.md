@@ -50,6 +50,7 @@ The idea of incident memory with similarity search: "have we seen this before, a
   falls back to filters on structured fields.
 - Recall is advisory only. The output of a model is never an approval ([threat-model.md](threat-model.md) AI-1, AI-5).
   Approval stays in the human flow of F4.
-- Expose it through the Go MCP server (open PR #12, `cmd/titanops-mcp`) on top of the gateway `/v1` API and the approval
-  flow. This is pair A of [strategy-positioning.md](strategy-positioning.md) (safe hands for AI agents). See
+- Expose it through the Go MCP server (`cmd/titanops-mcp`) on top of the gateway `/v1` API and the approval
+  flow. The read-only stage of that server is built (🟡, [mcp-server.md](mcp-server.md)). It has no memory tool. The tool
+  that proposes actions waits for F4. This is pair A of [strategy-positioning.md](strategy-positioning.md) (safe hands for AI agents). See
   [platform-integration-plan.md](platform-integration-plan.md) section 7.4.
