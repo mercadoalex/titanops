@@ -10,10 +10,6 @@ terraform {
       source  = "hashicorp/tls"
       version = "~> 4.0"
     }
-    cockroach = {
-      source  = "cockroachdb/cockroach"
-      version = "~> 1.0"
-    }
     helm = {
       source  = "hashicorp/helm"
       version = "~> 2.14"
@@ -53,10 +49,4 @@ provider "helm" {
       args        = ["eks", "get-token", "--cluster-name", aws_eks_cluster.main.name, "--region", var.aws_region, "--profile", var.aws_profile]
     }
   }
-}
-
-provider "cockroach" {
-  # API key from CockroachDB Cloud Console
-  # Set via: export COCKROACH_API_KEY=... or var.cockroachdb_api_key
-  apikey = var.cockroachdb_api_key
 }
