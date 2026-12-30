@@ -18,9 +18,10 @@ in three ways:
    were designed around it.
 3. ADR 0003 section 2 allows AWS-native services "at the edges, behind a thin interface". The edges list (S3, SQS,
    EventBridge, KMS, DNS, CDN) names no database, so it does not cover one that 46 non-test source files (53 with
-   tests) call directly. ADR 0003 section 5 (Proposed) goes further: it makes PostgreSQL the primary store, keeps
-   OllinAI on DynamoDB only until a decision gate and behind a repository interface, rejects "Keep DynamoDB
-   everywhere", and calls DynamoDB "the real lock-in".
+   tests) call directly. ADR 0003 section 5 (Proposed) goes further: it makes PostgreSQL the primary store and
+   keeps OllinAI on DynamoDB only until a decision gate and behind a repository interface. Its "Options
+   considered > Data" table rejects "Keep DynamoDB everywhere", and its "Where the coupling to AWS actually is"
+   table calls DynamoDB "the real lock-in".
 
 The owner asked for a fair evaluation. This document gives the facts, the status quo plus four options, a recommendation, and the
 list of things only the owner can decide. It does not pick for the owner.
@@ -110,7 +111,9 @@ step is needed whichever option wins.
 - A DynamoDB implementation stays for the hosted SaaS, if measurements justify running two implementations.
 - Fits ADR 0005 (proprietary only as an optional adapter). It is not covered by the ADR 0003 edges clause, which
   names no database. ADR 0003 section 5 uses the interface so the store can change, not to keep DynamoDB as a
-  long-term adapter, so a retained DynamoDB implementation would need its own justification.
+  long-term adapter. The same "Options considered > Data" table rejects "Both, permanently" as "the complexity
+  this ADR exists to avoid", and a retained DynamoDB adapter is that case. Option A therefore needs an explicit
+  exception to a Proposed ADR, not only its own justification.
 
 ### Option B: PostgreSQL only
 
