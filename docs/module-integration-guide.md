@@ -2,7 +2,7 @@
 
 ## Overview
 
-Each TitanOps module was built standalone with a specific purpose. The platform strategy doesn't change what modules do internally — it adds a thin integration layer on top so they can participate in cross-module correlation and agent-enhanced reasoning.
+TitanOps is one modular product. Each module lives in its own repository and was built standalone with a specific purpose, so it can run alone. Keeping them in separate repositories is an engineering choice (own history, own release cadence), not a catalogue of unrelated projects: the value is in how the modules complement each other. The platform strategy doesn't change what modules do internally — it adds a thin integration layer on top so they can participate in cross-module correlation and agent-enhanced reasoning.
 
 **Key principle: don't change what works inside modules. Add a thin integration layer on top.**
 

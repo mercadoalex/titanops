@@ -2,7 +2,7 @@
 
 ## Problem
 
-TitanOps is the integrator platform. Each module (Quack, Earthworm, Tlapix, eBeeControl, OllinAI) lives in its own repository. When a module makes progress — adds event types, adopts mock mode, bumps shared lib versions, produces eval reports — the TitanOps integrator needs to know about it without manual coordination.
+TitanOps is the integrator platform. Each module (Quack, Earthworm, Tlapix, eBeeControl, OllinAI) lives in its own repository. This is an engineering choice: TitanOps is one modular product, and the modules can run alone but complement each other. When a module makes progress — adds event types, adopts mock mode, bumps shared lib versions, produces eval reports — the TitanOps integrator needs to know about it without manual coordination.
 
 ---
 

@@ -10,7 +10,9 @@ We don't compete with observability platforms. We add autonomous capabilities th
 
 ---
 
-## The Portfolio
+## The Modules
+
+TitanOps is one modular product. The modules below are developed in their own repositories, can run alone, and complement each other; the core in the `titanops` repo integrates them.
 
 | Module | Domain | What It Does | Tech |
 |--------|--------|-------------|------|
