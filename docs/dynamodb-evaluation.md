@@ -17,9 +17,9 @@ in three ways:
 2. DynamoDB is not a convenience wrapper. The data model, the processing pipeline and the cost model of OllinAI
    were designed around it.
 3. ADR 0003 already allows AWS-native services "at the edges, behind a thin interface". That does not cover a
-   database that 53 source files call directly.
+   database that 44 non-test source files (53 with tests) call directly.
 
-The owner asked for a fair evaluation. This document gives the facts, four options, a recommendation, and the
+The owner asked for a fair evaluation. This document gives the facts, the status quo plus four options, a recommendation, and the
 list of things only the owner can decide. It does not pick for the owner.
 
 ## 2. What OllinAI uses today
@@ -46,27 +46,27 @@ Key shapes found in code (`src/lib/dynamo/tenant-scope.ts`, route handlers and L
   `#TEAM#{teamId}` for the team view.
 - Sort keys are typed prefixes: `DEPLOY#{createdAt}...`, `INC#{iso}...`, `USER#`, `TEAM#`, `SVC#`,
   `INTEGRATION#`, `REC#`, `PERIOD#`, `SUBSCRIPTION#current`, `AUDIT#{timestamp}#{id}`.
-- Global entities without a tenant use fixed partitions such as `EMAIL` and `RESET` (login lookup, reset token).
+- Global entities without a tenant use fixed partitions such as `EMAIL_INDEX` and `RESET_TOKEN` (login lookup, reset token).
 
 ### 2.2 Access patterns visible in code
 
 | Pattern | Where | DynamoDB feature used |
 |---|---|---|
 | List by tenant and entity type | route handlers under `src/app/api/` | `Query` on PK with `begins_with(SK, ...)` |
-| Deployments and incidents in a time range for a team | DORA computer, team dashboard (`IndexName: "GSI2-TeamView"` appears 13 times) | GSI range query |
+| Deployments and incidents in a time range for a team | DORA computer, team dashboard (`IndexName: "GSI2-TeamView"` appears 23 times in non-test `src/`, 27 with tests) | GSI range query |
 | Correlate a deployment with incidents | correlator Lambda (`GSI1-CorrelationLookup`) | GSI query |
 | Deduplicate webhooks | `src/app/api/webhooks/deployments/route.ts:182` (`GSI3-Deduplication`) | GSI query |
-| Incidents in a time window | `GSI1-TimeRange`, four uses | GSI range query |
+| Incidents in a time window | `GSI1-TimeRange`, 9 uses in non-test `src/` (11 with tests) | GSI range query |
 | Create integration and audit entry atomically | `src/app/api/integrations/route.ts` | `TransactWriteItems` across two tables |
-| Guard against overwrites | 31 non-test source files use `ConditionExpression` | Conditional writes |
+| Guard against overwrites | 33 non-test source files use `ConditionExpression` | Conditional writes |
 | Counters and partial updates | 7 non-test files use `UpdateExpression` | `UpdateItem` |
 | Discover every tenant, then archive old data | `src/lambdas/retention-archiver/handler.ts` (`ScanCommand` on `config`, `events` and `incidents`, lines 135, 239, 291) | Full-table `Scan` |
-| Password reset token expiry | `src/lib/auth/users.ts:239` writes a `TTL` attribute | Item TTL. No `ttl` block exists in the Terraform, so whether TTL is enabled in the deployed tables is unverified |
+| Password reset token expiry | `src/lib/auth/users.ts:239` writes a `TTL` attribute on the reset-token item in the `config` table (`TableNames.CONFIG`) | Item TTL. No `ttl` block exists in the Terraform, so whether TTL is enabled on the deployed `config` table is unverified |
 
-There is no repository layer. 53 source files import `@aws-sdk/lib-dynamodb` or `@/lib/dynamo`: route
+There is no repository layer. 44 non-test source files (53 with the 9 tests under `src/`) import `@aws-sdk/lib-dynamodb` or `@/lib/dynamo`: route
 handlers, pages, six Lambdas, the metrics computers, authentication and middleware. The only abstraction is
 `withTenantScope` in `src/lib/dynamo/tenant-scope.ts`, which builds tenant-prefixed keys but still returns
-DynamoDB command inputs. 28 unit tests reference the Dynamo module.
+DynamoDB command inputs. 28 test files under `tests/` also reference the Dynamo module.
 
 ### 2.3 Coupled AWS services
 
@@ -158,23 +158,24 @@ No option D candidate beats PostgreSQL for this workload on the facts available.
 
 ## 4. Criteria
 
-| Criterion | A: Postgres default, DynamoDB optional | B: PostgreSQL only | C: DynamoDB-compatible open | D: other open stores |
-|---|---|---|---|---|
-| Openness and portability (ADR 0003 portable core, ADR 0005) | Good. Default is open | Best | Weak for production today | Good |
-| Tenant isolation | Good. RLS on the default, key prefix on DynamoDB | Good. RLS in the database | As today, application enforced | As today, application enforced |
-| Operations cost | Highest: two implementations to run and test | Medium: someone patches, backs up and monitors PostgreSQL, or buys it managed | High if self-run | High |
-| Query needs (correlation, DORA joins, ad hoc reports) | Joins on the default. Same limits as today on DynamoDB | Best. Joins and aggregates are native | As today. Joins done in code | Weak |
-| Migration effort and risk | Medium. Interface first, new implementation second, old one kept | Highest of the two main options: all 53 files change and data moves | Low for code, high for the engine risk | High |
-| Volume and performance | Unknown for both. Needs measurement | Unknown. Likely adequate at current volumes, but not shown | As DynamoDB | Good at very large scale, which we do not have |
-| Team size | Hardest for a small team: two data paths | One engine to learn. Matches the in-cluster product | Depends | Hard |
-| SaaS on AWS reality | Best fit: AWS-native where it pays, open elsewhere | Fine. Aurora or RDS PostgreSQL is AWS-native hosting of an open engine | Poor | Poor |
+| Criterion | 0: Keep DynamoDB (status quo) | A: Postgres default, DynamoDB optional | B: PostgreSQL only | C: DynamoDB-compatible open | D: other open stores |
+|---|---|---|---|---|---|
+| Openness and portability (ADR 0003 portable core, ADR 0005) | Weak. Vendor-only API, needs an ADR 0005 exception with an expiry | Good. Default is open | Best | Weak for production today | Good |
+| Tenant isolation | As today, application enforced | Good. RLS on the default, key prefix on DynamoDB | Good. RLS in the database | As today, application enforced | As today, application enforced |
+| Operations cost | Lowest: no database servers to patch, back up or size | Highest: two implementations to run and test | Medium: someone patches, backs up and monitors PostgreSQL, or buys it managed | High if self-run | High |
+| Query needs (correlation, DORA joins, ad hoc reports) | As today. Joins in code, `Scan` for tenant discovery | Joins on the default. Same limits as today on DynamoDB | Best. Joins and aggregates are native | As today. Joins done in code | Weak |
+| Migration effort and risk | None | Medium. Interface first, new implementation second, old one kept | Highest of the two main options: all 44 non-test files change and data moves | Low for code, high for the engine risk | High |
+| Volume and performance | Unknown, but scales without tuning | Unknown for both. Needs measurement | Unknown. Likely adequate at current volumes, but not shown | As DynamoDB | Good at very large scale, which we do not have |
+| Team size | Easiest: one data path, no database operations | Hardest for a small team: two data paths | One engine to learn. Matches the in-cluster product | Depends | Hard |
+| SaaS on AWS reality | Best fit today | Best fit: AWS-native where it pays, open elsewhere | Fine. Aurora or RDS PostgreSQL is AWS-native hosting of an open engine | Poor | Poor |
+| Cost floor (unmeasured, see section 8 item 5) | Scales to zero, pay per request | A PostgreSQL instance for the default path plus DynamoDB usage | Serverless or smallest managed PostgreSQL has a monthly floor. In-cluster has none beyond the cluster | Unknown | Unknown |
 
 ## 5. Recommendation
 
 This is a recommendation, with the uncertainty stated. The owner decides.
 
 1. **Do now, under any option: put a repository interface in front of DynamoDB.** Define one interface per
-   aggregate, move the 53 call sites behind it, and keep DynamoDB as the only implementation. This changes no
+   aggregate, move the 44 non-test files that call it behind it, and keep DynamoDB as the only implementation. This changes no
    behavior, removes `withTenantScope` returning raw DynamoDB inputs, and makes both A and B possible. It is the
    only step that does not depend on the answer.
 2. **Treat PostgreSQL as the target default** (Option A as the working plan, Option B as where it ends if
@@ -216,7 +217,7 @@ These steps are ordered so each is safe to stop after.
 6. Only after the gate, decide the queue and processing path (SQS, EventBridge, Lambda versus NATS and
    workers), because the database choice changes how events are triggered.
 
-Effort is not estimated here. Step 2 touches 53 files and is the bulk of the work. A first estimate should come
+Effort is not estimated here. Step 2 touches 44 non-test files (53 with tests) and is the bulk of the work. A first estimate should come
 from the access-pattern inventory.
 
 ## 8. What to measure, and the decision gate
@@ -231,7 +232,7 @@ from the access-pattern inventory.
 | 6 | Latency of the dashboard and webhook paths today and in the spike | OllinAI's strategic-usage document states a webhook response target under 100 ms | Load test in staging |
 | 7 | Retention archiver cost and duration per run | The `Scan` pattern may be the largest hidden cost | Lambda logs and billed duration |
 | 8 | Customers or prospects who need data residency by region | Decides whether Global Tables behavior must be matched | Owner input |
-| 9 | Whether the deployed `users` table has TTL enabled | The Terraform has none, the code assumes it | Check the deployed table |
+| 9 | Whether the deployed `config` table has TTL enabled (reset tokens live there) | The Terraform has none, the code assumes it | Check the deployed table |
 
 **Decision gate.** Choose to retire DynamoDB (B) if the spike shows that PostgreSQL meets the latency and
 volume measured in items 2, 3 and 6, the cost difference at current volume is within an amount the owner accepts
@@ -250,7 +251,7 @@ exception process, with an expiry date.
 4. Is the repository interface step approved to start now, before the gate?
 5. Is there a real customer or prospect that needs per-region data residency? That affects the design under B.
 6. Should the open-source distribution of OllinAI be able to run in a customer's cluster? If yes, a DynamoDB-only
-   OllinAI cannot meet it and the answer to question 1 is mostly made.
+   OllinAI cannot meet it and that bears directly on question 1, together with the cost and operations answers.
 7. May the retention archiver `Scan` exception in OllinAI PR #9 stay until the gate, with an expiry date?
 8. Should OllinAI PR #9 (Vercel OIDC) be reworked, since it conflicts with leaving Vercel?
 
@@ -263,5 +264,5 @@ exception process, with an expiry date.
 - Whether any other part of OllinAI reads DynamoDB directly from outside `src/` (scripts, notebooks, ML jobs).
   `scripts/` has demo and backup scripts (`scripts/dynamodb-backup.sh`) that were not reviewed in depth.
 - The deployed state. This review read code and Terraform on `main`, not the AWS account.
-- The effort of the interface step. The count of 53 files is a lower bound on the touched code. Tests and
+- The effort of the interface step. The count of 44 non-test files is a lower bound on the touched code. Tests and
   Lambdas add more.

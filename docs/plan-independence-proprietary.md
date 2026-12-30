@@ -116,7 +116,7 @@ Hechos verificados: el chart lee `DYNATRACE_API_TOKEN` siempre (`helm/ebeecontro
 
 Total P2: unos 6 a 10 días más 2 a 3 días de Gemini (ADR). Es la mayor superficie de código del inventario. **Riesgos:**
 la paridad de funciones de contexto sin Dynatrace **no está verificada**. Koney (AGPL-3.0) y Tetragon (Apache-2.0) siguen
-como programas separados (decisión P9), no se toca.
+como programas separados (decisión P9 de `decisions.md`, no la sección P9 de este plan), no se toca.
 
 ### P3. titanops, tlapix y db-sensor-operator: verificar y fijar valores por defecto
 
@@ -135,12 +135,12 @@ Casi todo ya cumple. El trabajo es **comprobarlo y que CI lo vigile**.
 ### P4. OllinAI: PRs abiertos y orden de fusión
 
 Estado verificado al 2026-12-30: PR #7 y PR #8 abiertos. PR #9 abierto como **borrador** con OIDC de Vercel, y mantiene la
-excepción `dynamodb:Scan`. El contenido exacto de #8 no se revisó para este plan y se debe confirmar antes de fijar el orden.
+excepción `dynamodb:Scan`. #7 corrige la autenticación del colector y el cifrado de secretos de integración. #8 está apilado sobre #7 y desactiva las rutas stub (F1.3).
 
 | Orden | PR | Qué hacer | Razón |
 |---|---|---|---|
-| 1 | #7 (endurecimiento de seguridad; desactivar rutas stub, `INTEGRATION_SECRET_ENCRYPTION_KEY`) | Fusionar primero, sin cambios de alcance | Es prerrequisito de F1.3 del plan de seguridad. No depende de Vercel |
-| 2 | #8 | Revisar contra ADR 0005 y fusionar si no añade dependencia de Vercel ni de DynamoDB nueva sin interfaz | Contenido por confirmar |
+| 1 | #7 (autenticación del colector y cifrado de secretos de integración, `INTEGRATION_SECRET_ENCRYPTION_KEY`) | Fusionar primero, sin cambios de alcance | #8 está apilado sobre #7. No depende de Vercel |
+| 2 | #8 (rutas stub desactivadas, F1.3 del plan de seguridad) | Fusionar tras #7, con una condición: añade manejo de `VERCEL_ENV` para ignorar la bandera `OLLINAI_ENABLE_STUB_ROUTES` en producción, un acoplamiento nuevo con Vercel. Pedir que use `NODE_ENV` solo, o una variable neutral, antes de fusionar | Cumple F1.3. Evita sumar acoplamiento con Vercel que P5.4 tendría que quitar |
 | 3 | #9 (borrador, OIDC de Vercel) | **No fusionar tal cual.** Rehacer: identidad de carga de trabajo de Kubernetes en lugar de OIDC de Vercel | Choca con la regla I3. Ver P5.3 |
 
 `INTEGRATION_SECRET_ENCRYPTION_KEY` (de #7) va en un Secret de Kubernetes: puede ser un `Secret` simple, o gestionado con
@@ -157,8 +157,8 @@ Cubierto en gran parte por el [plan de migración](saas-aws-migration-plan.md) (
 | P5.1 | Contenedor con salida `standalone` de Next.js (`output: 'standalone'` en `next.config.js`), con imagen OCI y usuario sin root. Corre en Kubernetes o en cualquier host con contenedores | `docker run` levanta la app y `/api/health` responde sin variables de Vercel | M |
 | P5.2 | Limitador de tasa: reemplazar `@vercel/kv` (`src/lib/middleware/rate-limit.ts:65,89-91`) por una interfaz con almacén compatible con Redis (Valkey o Redis según licencia, a verificar) y memoria como respaldo solo para una instancia | El límite funciona con 2 réplicas. La memoria local **no** sirve entre instancias sin estado | S a M |
 | P5.3 | Reemplazar el OIDC de Vercel de #9 por identidad de carga de trabajo. Opciones neutrales: tokens proyectados de ServiceAccount de Kubernetes con OIDC federado, o SPIFFE/SPIRE (ADR 0004 ya usa identidades tipo SPIFFE). **IRSA y EKS Pod Identity son específicos de AWS**: son válidos solo como adaptador para el SaaS alojado en EKS, no como requisito del núcleo | Ninguna credencial de larga vida. Sin Vercel en la ruta de autenticación | M |
-| P5.4 | Variables neutrales: `VERCEL_GIT_COMMIT_SHA` (`src/app/api/health/route.ts:11`), URL por defecto `https://ollin-ai.vercel.app` (`src/app/api/onboarding/snippet/route.ts:66`) y `src/app/api/integrations/route.ts:189` leen variables propias (`APP_VERSION`, `PUBLIC_BASE_URL`) | Búsqueda de `vercel` en `src/` solo en documentación histórica | S |
-| P5.5 | CI sin comentarios de vista previa de Vercel. Reemplazo: vista previa opcional como contenedor efímero, o ninguna. Quitar `.github/workflows/ci.yml:71` y el paso de despliegue de Vercel | CI pasa sin token de Vercel | S |
+| P5.4 | Variables neutrales: `VERCEL_GIT_COMMIT_SHA` (`src/app/api/health/route.ts:11`), URL por defecto `https://ollin-ai.vercel.app` (`src/app/api/onboarding/snippet/route.ts:66`) y el literal `sourceIp: "vercel-serverless"` de `src/app/api/integrations/route.ts:189` pasan a leer variables propias (`APP_VERSION`, `PUBLIC_BASE_URL`) o a un valor neutral | Búsqueda de `vercel` en `src/` solo en documentación histórica | S |
+| P5.5 | CI sin comentarios de vista previa de Vercel. Reemplazo: vista previa opcional como contenedor efímero, o ninguna. Reemplazar el `curl` fijo a `https://ollin-ai.vercel.app/api/webhooks/deployments` de `.github/workflows/ci.yml:71` por una URL configurable, igual que P2.6 | CI pasa sin token de Vercel | S |
 | P5.6 | Borrar `.vercelignore`, `scripts/sync-vercel-env.sh` y `infra/terraform/vercel_iam.tf` (flujo de usuario IAM de Vercel). Reemplazar por la identidad de P5.3 | Sin archivo ni recurso de Vercel | S |
 | P5.7 | Reescribir `docs/architecture-decisions/001-nextjs-vercel.md` como ADR superado | Documento marcado "Superseded" | S |
 
@@ -175,18 +175,18 @@ interfaz).
 ### P6. OllinAI: interfaz de repositorio (DynamoDB)
 
 Es el **prerrequisito común** de cualquier opción de [la evaluación](dynamodb-evaluation.md) y no cambia el comportamiento.
-Hechos verificados: 53 archivos de `src/` llaman a DynamoDB directamente, sin capa de repositorio. Hay 5 nombres en
+Hechos verificados: 44 archivos de `src/` que no son pruebas (53 con las 9 pruebas dentro de `src/`) llaman a DynamoDB directamente, sin capa de repositorio. Hay 5 nombres en
 `TableNames` y las tablas `attestations` y `ml` están en Terraform. Hay 4 índices secundarios y 3 `Scan` en el archivador de
-retención. El disparador de streams está desactivado. El Terraform no define TTL, aunque `users.ts:239` escribe un TTL.
+retención. El disparador de streams está desactivado. El Terraform no define TTL, aunque `users.ts:239` escribe un TTL en la tabla `config` (token de restablecimiento).
 
 | Id | Tarea | Criterio de aceptación | Tamaño |
 |---|---|---|---|
 | P6.1 | Inventario de patrones de acceso (consulta, tabla, índice, frecuencia, consistencia, transacción). Entrada de la puerta de decisión | Documento o script revisado. Parte de la sección 2.2 de la evaluación | S |
-| P6.2 | Una interfaz por agregado. `withTenantScope` (`src/lib/dynamo/tenant-scope.ts`) deja de devolver entradas crudas de DynamoDB | Los 53 sitios de llamada usan la interfaz. DynamoDB es la única implementación | L (el grueso del trabajo; la evaluación no lo estima) |
-| P6.3 | Suite de pruebas de conformidad contra la interfaz, sobre las 28 pruebas actuales | Pasa con DynamoDB. Reutilizable por otra implementación | M |
-| P6.4 | Comprobar si la tabla `users` desplegada tiene TTL activo | Hecho confirmado por consulta a la tabla real | S |
+| P6.2 | Una interfaz por agregado. `withTenantScope` (`src/lib/dynamo/tenant-scope.ts`) deja de devolver entradas crudas de DynamoDB | Los 44 archivos de producción que llaman a DynamoDB usan la interfaz. DynamoDB es la única implementación | L (el grueso del trabajo; la evaluación no lo estima) |
+| P6.3 | Suite de pruebas de conformidad contra la interfaz, sobre las 28 pruebas actuales de `tests/` | Pasa con DynamoDB. Reutilizable por otra implementación | M |
+| P6.4 | Comprobar si la tabla `config` desplegada tiene TTL activo (ahí se guardan los tokens de restablecimiento) | Hecho confirmado por consulta a la tabla real | S |
 
-**Riesgos:** 53 archivos incluyen 6 Lambdas, así que el cambio cruza el servidor web y el procesamiento. La
+**Riesgos:** los 44 archivos incluyen 6 Lambdas, así que el cambio cruza el servidor web y el procesamiento. La
 estimación de P6.2 queda abierta hasta terminar P6.1.
 
 ### P8. Datos: decisión y migración (después de la puerta)
