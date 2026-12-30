@@ -458,6 +458,8 @@ Rules for AI agents (an MCP action server, [AI-5](threat-model.md)):
 5. Event content that an agent read cannot change the `target` outside what the guard allows. The guard in the actuator re-checks
    protected namespaces, rate limits and cooldowns regardless of the proposal.
 
+The read-only MCP server and the design of the future propose tool are in [mcp-server](mcp-server.md).
+
 Not decided here: the approval expiry value, whether two approvers are needed for high-impact actions (ADR 0004 says a second independent
 signal), and the notification channel (signed webhook in F4.2).
 

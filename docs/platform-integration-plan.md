@@ -4,7 +4,7 @@
 
 We don't compete with observability platforms. We add autonomous capabilities that plug into whatever stack people already use. The more integrations, the better.
 
-**Name:** TitanOps — Autonomous AiOps modules for Kubernetes
+**Name:** TitanOps - Autonomous AiOps modules for Kubernetes
 
 **Position:** "Your observability stack tells you what's wrong. TitanOps fixes it."
 
@@ -219,21 +219,21 @@ Correlation Engine:
 **Choice:** NATS deployed as a pod inside the EKS cluster, managed by the umbrella Helm chart.
 
 **Why NATS:**
-- Single binary, ~15MB RAM footprint — minimal resource overhead
+- Single binary, ~15MB RAM footprint - minimal resource overhead
 - Pub/sub model fits the pattern: modules publish, correlation engine subscribes
 - No external dependencies (no Zookeeper, no disk for basic mode)
 - Built-in clustering for HA
 - JetStream available if we need persistence/replay later
-- No Terraform needed — it's a Kubernetes workload, not AWS infrastructure
+- No Terraform needed - it's a Kubernetes workload, not AWS infrastructure
 
 **Why NOT a managed service (MSK, SQS, etc.):**
 - The correlation engine processes events in real-time within a 2-minute window
-- No long-term durability needed — missed events mean a missed correlation, not data loss
+- No long-term durability needed - missed events mean a missed correlation, not data loss
 - Keeps the platform self-contained (works in air-gapped environments)
 - Zero AWS cost for the event bus layer
 - Simpler operations (no cross-service IAM, no VPC endpoints)
 
-**Migration path:** If scale or compliance demands it later, swap NATS for Amazon MSK (Kafka) — the event schema (protobuf) and publish/subscribe pattern remain the same. Only the transport layer changes.
+**Migration path:** If scale or compliance demands it later, swap NATS for Amazon MSK (Kafka) - the event schema (protobuf) and publish/subscribe pattern remain the same. Only the transport layer changes.
 
 **Deployment (superseded):** this plan described `templates/event-bus-deployment.yaml` toggled by `eventBus.enabled`. Both are gone: the correlation engine runs inside the platform process and the chart ships no event bus (ADR 0004). Kept as a historical plan.
 
@@ -307,11 +307,11 @@ All backend modules now live in the `titanops/` monorepo under `modules/`. Each 
 
 ### Key Rules
 
-1. **Shared libraries NEVER import modules** — dependency flows one way only
-2. **Every module implements `platform.Module`** — unified lifecycle management
-3. **Modules communicate only via the event bus** — never import each other
-4. **One `go build ./...` compiles everything** — verified in CI
-5. **go.work ties all modules together** — workspace-level build coherence
+1. **Shared libraries NEVER import modules** - dependency flows one way only
+2. **Every module implements `platform.Module`** - unified lifecycle management
+3. **Modules communicate only via the event bus** - never import each other
+4. **One `go build ./...` compiles everything** - verified in CI
+5. **go.work ties all modules together** - workspace-level build coherence
 
 ---
 
@@ -319,7 +319,7 @@ All backend modules now live in the `titanops/` monorepo under `modules/`. Each 
 
 > "We don't replace your observability stack. We add a safe-action layer next to it."
 
-The customer keeps Grafana, keeps Prometheus, keeps their alerts. They add our modules and their cluster gains, as the modules mature, autonomous certificate management, deception-based threat detection, AI scheduling, and heartbeat monitoring — all feeding into the tools they already trust.
+The customer keeps Grafana, keeps Prometheus, keeps their alerts. They add our modules and their cluster gains, as the modules mature, autonomous certificate management, deception-based threat detection, AI scheduling, and heartbeat monitoring - all feeding into the tools they already trust.
 
 ---
 
@@ -447,7 +447,7 @@ ai:
 
 1. **Local-first**: The product works out of the box with zero cloud dependencies. Install via Helm, it runs.
 2. **Cloud-optional**: Customers who want better models, explanations, or training pipelines can plug in their preferred cloud AI.
-3. **Vendor-neutral**: We don't pick the cloud for them. Gemini, Bedrock, Vertex, SageMaker, Splunk AITK — all supported.
+3. **Vendor-neutral**: We don't pick the cloud for them. Gemini, Bedrock, Vertex, SageMaker, Splunk AITK - all supported.
 4. **Hot path is always local**: Inference, decisions, and actions never depend on network calls. Cloud is only for offline training and optional enrichment.
 5. **Graceful degradation**: If cloud is configured but unavailable, fall back to local models (same pattern Tlapix already implements).
 
@@ -479,7 +479,7 @@ This pattern scales to all four modules. Tlapix is the blueprint.
 |----------|------|-----|
 | **1** | TitanOps React Dashboard | The product. Works standalone. Shows decisions, actions, reasoning. |
 | **2** | Integration exports (Prometheus, OTLP, webhooks) | Data flows out to whatever they have. |
-| **3** | Intelligence injection into existing platforms | Push AI reasoning INTO their Grafana/Datadog/Splunk — not just metrics. |
+| **3** | Intelligence injection into existing platforms | Push AI reasoning INTO their Grafana/Datadog/Splunk - not just metrics. |
 
 ### Why Our Own Dashboard First
 
@@ -490,7 +490,7 @@ The TitanOps dashboard shows what no integration can:
 - Human override controls
 - "Why did TitanOps do X?" explainability
 
-Grafana shows time-series charts. Datadog shows metrics. Our dashboard shows **decisions and actions** — that's the product.
+Grafana shows time-series charts. Datadog shows metrics. Our dashboard shows **decisions and actions** - that's the product.
 
 ### What the Dashboard Is NOT
 
@@ -530,7 +530,7 @@ We're not sending numbers. We're sending **decisions with explanations** that no
 
 | Module | Language | Status |
 |--------|----------|--------|
-| Tlapix | Rust | eBPF via Aya — no alternative, stays |
+| Tlapix | Rust | eBPF via Aya - no alternative, stays |
 | Earthworm | Go | Implements `platform.Module` ✅ |
 | eBeeControl | Go | **Rewritten from TypeScript** ✅, implements `platform.Module` ✅ |
 | Quack | Go | sched_ext integration |
@@ -540,7 +540,7 @@ We're not sending numbers. We're sending **decisions with explanations** that no
 ### What Was Done
 
 - eBeeControl rewritten as `modules/ebeecontrol/` (12 Go files, 2,749 lines)
-- Created `shared/titanops-platform/` — formal Module/Kernel contract
+- Created `shared/titanops-platform/` - formal Module/Kernel contract
 - Both Earthworm and eBeeControl implement `platform.Module`
 - `cmd/titanops/main.go` uses `RuntimeKernel` to manage all module lifecycle
 - All modules share `titanops-ai`, `titanops-k8s`, `titanops-export`, `titanops-config`
@@ -550,7 +550,7 @@ We're not sending numbers. We're sending **decisions with explanations** that no
 ```
 TitanOps Platform
 ├── Kernel Layer (Rust)
-│   └── Tlapix eBPF programs (Aya) — stays Rust, no change
+│   └── Tlapix eBPF programs (Aya) - stays Rust, no change
 │
 ├── Platform Layer (Go)
 │   ├── Earthworm agent (platform.Module) ✅
@@ -584,7 +584,7 @@ Don't merge repos. Don't copy/paste. Each module keeps its identity, history, an
 
 ```
 github.com/mercadoalex/
-├── titanops/              (NEW — platform core)
+├── titanops/              (NEW - platform core)
 │   ├── shared/            # Shared Go libraries
 │   │   ├── titanops-ai/   #   ONNX inference, pluggable cloud backends
 │   │   ├── titanops-k8s/  #   Common K8s client patterns
@@ -598,16 +598,16 @@ github.com/mercadoalex/
 │   ├── docs/              # Platform-level documentation
 │   └── go.mod             # Go module: github.com/mercadoalex/titanops
 │
-├── tlapix/                (EXISTING — stays independent)
+├── tlapix/                (EXISTING - stays independent)
 │   └── imports: github.com/mercadoalex/titanops/shared/titanops-export
 │
-├── earthworm/             (EXISTING — stays independent)
+├── earthworm/             (EXISTING - stays independent)
 │   └── imports: github.com/mercadoalex/titanops/shared/titanops-k8s
 │
 ├── ebeecontrol/           (EXISTING → rewrite in Go, then imports shared libs)
 │   └── imports: github.com/mercadoalex/titanops/shared/titanops-ai
 │
-└── quack/                 (EXISTING — stays independent)
+└── quack/                 (EXISTING - stays independent)
     └── imports: github.com/mercadoalex/titanops/shared/titanops-k8s
 ```
 
@@ -703,11 +703,11 @@ Each module publishes its own Helm chart to its own GitHub Pages. The umbrella c
 
 ### Rules to Avoid Chaos
 
-1. **Shared libraries NEVER import modules** — dependency flows one way only (modules → shared)
-2. **Breaking changes in shared libs require a major version bump** — modules pin to compatible versions
-3. **Each module's CI tests against the latest shared libs** — catch incompatibilities early
-4. **The umbrella chart declares a compatibility matrix** — "tlapix >=0.1.0, earthworm >=0.2.0, etc."
-5. **Platform-level features (correlation, dashboard) live in titanops/ repo only** — not scattered across modules
+1. **Shared libraries NEVER import modules** - dependency flows one way only (modules → shared)
+2. **Breaking changes in shared libs require a major version bump** - modules pin to compatible versions
+3. **Each module's CI tests against the latest shared libs** - catch incompatibilities early
+4. **The umbrella chart declares a compatibility matrix** - "tlapix >=0.1.0, earthworm >=0.2.0, etc."
+5. **Platform-level features (correlation, dashboard) live in titanops/ repo only** - not scattered across modules
 
 
 ---
@@ -730,7 +730,7 @@ All TitanOps components follow [Semantic Versioning](https://semver.org/).
 
 - `v0.2.1` → `v0.2.5`: always safe (patches only)
 - `v0.2.1` → `v0.3.0`: safe but check release notes (new features, possible deprecations)
-- `v0.2.1` → `v1.0.0`: breaking — read migration guide before upgrading
+- `v0.2.1` → `v1.0.0`: breaking - read migration guide before upgrading
 
 ### How It Works in Practice (Go Modules)
 
@@ -750,12 +750,12 @@ No package registry needed. No npm publish. Just git tags. Go's module proxy (`p
 
 ### Rules to Avoid Technical Debt
 
-1. **Never release v1.0.0 until the API is stable** — stay on v0.x.x during development (breaking changes are expected in v0.x)
-2. **Every breaking change bumps MAJOR** — no exceptions, no "small breaking changes"
-3. **Deprecate before removing** — mark as deprecated in v0.3.0, remove in v0.4.0 (give consumers time)
-4. **Tag every release** — no "just use main branch" — pinned versions prevent surprise breakage
-5. **CHANGELOG.md in every repo** — document what changed and why, every release
-6. **CI tests against pinned versions** — modules test against the version they declare, not latest
+1. **Never release v1.0.0 until the API is stable** - stay on v0.x.x during development (breaking changes are expected in v0.x)
+2. **Every breaking change bumps MAJOR** - no exceptions, no "small breaking changes"
+3. **Deprecate before removing** - mark as deprecated in v0.3.0, remove in v0.4.0 (give consumers time)
+4. **Tag every release** - no "just use main branch" - pinned versions prevent surprise breakage
+5. **CHANGELOG.md in every repo** - document what changed and why, every release
+6. **CI tests against pinned versions** - modules test against the version they declare, not latest
 
 ### Version Status of TitanOps Components
 
@@ -766,7 +766,7 @@ No package registry needed. No npm publish. Just git tags. Go's module proxy (`p
 | eBeeControl | v0.1.0 | API unstable (will be rewritten in Go) |
 | Quack | v0.1.0 | API unstable |
 | TitanOps shared libs | Not yet released | Design phase |
-| TitanOps Dashboard | Not yet started | — |
+| TitanOps Dashboard | Not yet started | - |
 | Umbrella Helm chart | v0.1.0 | Tracks module compatibility |
 
 All components start at `v0.1.0`. The `v0.x` prefix signals: "this is under active development, APIs may change." When the platform stabilizes, individual components graduate to `v1.0.0` independently.
@@ -779,10 +779,10 @@ All components start at `v0.1.0`. The `v0.x` prefix signals: "this is under acti
 
 All four TitanOps modules run on one shared EKS cluster. Separate clusters per module are rejected because:
 
-- The Correlation Engine needs sub-second access to events from all modules — cross-cluster communication adds latency and complexity
+- The Correlation Engine needs sub-second access to events from all modules - cross-cluster communication adds latency and complexity
 - eBPF probes from Earthworm, Tlapix, eBeeControl, and Quack all need to run on the same kernel (same node) to observe the same workloads
 - One DaemonSet loading all eBPF programs is cheaper than four separate DaemonSets across four clusters
-- The umbrella Helm chart is designed for exactly this — one `helm install` into one cluster
+- The umbrella Helm chart is designed for exactly this - one `helm install` into one cluster
 - EKS control plane cost: $0.10/hour × 1 cluster vs × 4 clusters = 75% savings on control plane alone
 
 ### Cost Comparison
@@ -794,7 +794,7 @@ All four TitanOps modules run on one shared EKS cluster. Separate clusters per m
 
 ### Terraform Location
 
-Infrastructure lives in the `titanops` platform repo — not in individual module repos:
+Infrastructure lives in the `titanops` platform repo - not in individual module repos:
 
 ```
 github.com/mercadoalex/titanops/
@@ -822,8 +822,8 @@ github.com/mercadoalex/titanops/
 ```
 
 **Why in `titanops/` and not in each module repo:**
-- Infrastructure is platform-level — it serves all modules equally
-- One state file, one plan, one apply — no coordination across repos
+- Infrastructure is platform-level - it serves all modules equally
+- One state file, one plan, one apply - no coordination across repos
 - Module repos stay focused on application code
 - Matches the principle: "platform-level concerns live in titanops/"
 
@@ -849,7 +849,7 @@ github.com/mercadoalex/titanops/
 
 > "One cluster, one Helm install, one state file. Modules share compute, not just code."
 
-Individual module repos contain zero infrastructure code. All Terraform, all cluster config, all shared IAM — it lives in `titanops/infra/`. When you `terraform apply`, you get one EKS cluster ready for `helm install titanops`.
+Individual module repos contain zero infrastructure code. All Terraform, all cluster config, all shared IAM - it lives in `titanops/infra/`. When you `terraform apply`, you get one EKS cluster ready for `helm install titanops`.
 
 ---
 
@@ -862,7 +862,7 @@ Current TitanOps detection relies on:
 - Rule-based detection (Tetragon/Falco rules, static thresholds)
 - Correlation rules (explicit "if A + B + C → incident" patterns)
 
-All three approaches share a blind spot: they only catch what they've been taught to recognize. Sophisticated attackers deliberately operate below these detection thresholds — they don't trigger rules because no rule exists for their specific technique.
+All three approaches share a blind spot: they only catch what they've been taught to recognize. Sophisticated attackers deliberately operate below these detection thresholds - they don't trigger rules because no rule exists for their specific technique.
 
 ### The Insight: Semantic Similarity as a Detection Layer
 
@@ -882,15 +882,15 @@ The approach (inspired by [Finding the Unknown Unknowns in Cybersecurity](https:
 - Filtered millions of BPF log records down to 17 potential false negatives for human review
 - Accuracy: 99.9%, Recall: 99.46%, Precision: 94.31%
 - k=5 neighbors with majority voting provides best balance of sensitivity and stability
-- Continual learning without model retraining — just add confirmed threats to the index
+- Continual learning without model retraining - just add confirmed threats to the index
 
 ### Which TitanOps Modules Benefit
 
 | Module | Impact | Rationale |
 |--------|--------|-----------|
-| **eBeeControl** | **Highest** | Same domain — threat detection from kernel events. Catches novel honeytoken access patterns that Tetragon rules miss. New attack vectors flagged by semantic similarity to known threats. |
+| **eBeeControl** | **Highest** | Same domain - threat detection from kernel events. Catches novel honeytoken access patterns that Tetragon rules miss. New attack vectors flagged by semantic similarity to known threats. |
 | **Correlation Engine** | **High** | Adds vector similarity as a correlation dimension. Events that are semantically related (not just attribute-matched) can be correlated. "This looks like what happened before the crypto-miner incident." |
-| **Earthworm** | **Medium** | Node degradation patterns embedded and searched. "This node's behavior looks like what node Y did before it died" — catches patterns the ONNX model hasn't seen. |
+| **Earthworm** | **Medium** | Node degradation patterns embedded and searched. "This node's behavior looks like what node Y did before it died" - catches patterns the ONNX model hasn't seen. |
 | **Tlapix** | **Lower** | Certificate lifecycle is deterministic. Vector search adds less value where the problem space is well-defined. |
 | **Quack** | **Lower** | CPU scheduling is numeric/algorithmic. Less semantic nuance in scheduling events. |
 
@@ -927,9 +927,9 @@ This does NOT replace the ONNX model. It augments it as a secondary enrichment l
 | **Qdrant** (recommended) | In-cluster pod via Helm | Rust-based, low footprint, HNSW index, open source, no cloud dependency |
 | OpenSearch | In-cluster or managed | Already a target integration, supports k-NN natively |
 | pgvector | In-cluster PostgreSQL | Simplest for <10M vectors, not purpose-built |
-| Pinecone | Cloud-only | Managed, fast — but violates local-first principle |
-| BigQuery Vector Search | Google Cloud | Scales massively, serverless — but cloud-only |
-| Milvus | In-cluster | CNCF project, scales well — heavier resource footprint |
+| Pinecone | Cloud-only | Managed, fast - but violates local-first principle |
+| BigQuery Vector Search | Google Cloud | Scales massively, serverless - but cloud-only |
+| Milvus | In-cluster | CNCF project, scales well - heavier resource footprint |
 
 **Recommendation:** Qdrant in-cluster (same pattern as NATS event bus). Toggled via `vectorSearch.enabled` in Helm values. For Pro/Enterprise tier, optionally connect to managed OpenSearch or BigQuery.
 
@@ -951,9 +951,9 @@ This does NOT replace the ONNX model. It augments it as a secondary enrichment l
 
 ### Reference
 
-- [Finding the Unknown Unknowns in Cybersecurity](https://medium.com/@jeffrey.sam/finding-the-unknown-unknowns-in-cybersecurity-7fdc6a63652d) — Jeffrey Sam, 2025
+- [Finding the Unknown Unknowns in Cybersecurity](https://medium.com/@jeffrey.sam/finding-the-unknown-unknowns-in-cybersecurity-7fdc6a63652d) - Jeffrey Sam, 2025
 - [BigQuery Vector Search implementation](https://github.com/pvotal-tech/bigquery-vector-search-2025)
-- [BETH cybersecurity dataset](https://www.kaggle.com/datasets/katehighnam/beth-dataset) — BPF log records for training/validation
+- [BETH cybersecurity dataset](https://www.kaggle.com/datasets/katehighnam/beth-dataset) - BPF log records for training/validation
 
 ---
 
@@ -1037,11 +1037,11 @@ Evidence:
 • Namespace: production (criticality 5, anomaly score 0.92)
 
 Timeline:
-  14:32:01 — Honeytoken access detected
-  14:32:01 — Threat classified as critical
-  14:32:02 — Pod isolated (NetworkPolicy applied)
-  14:32:03 — IP blocked
-  14:32:04 — 2 additional honeytokens deployed
+  14:32:01 - Honeytoken access detected
+  14:32:01 - Threat classified as critical
+  14:32:02 - Pod isolated (NetworkPolicy applied)
+  14:32:03 - IP blocked
+  14:32:04 - 2 additional honeytokens deployed
 
 [View Full Evidence] [Override Action] [Mark False Positive]
 ```
@@ -1057,7 +1057,7 @@ Timeline:
 
 **Inspired by:** Metoro's MCP server that lets AI assistants query K8s cluster state, logs, and events.
 
-BrainOps was retired ([brainops-retired.md](brainops-retired.md)). Its successor is a single Go MCP server (open PR #12, `cmd/titanops-mcp`, mock data for now) that exposes TitanOps platform data to AI agents (Claude, GPT, Gemini, etc.):
+BrainOps was retired ([brainops-retired.md](brainops-retired.md)). Its successor is a single Go MCP server (`cmd/titanops-mcp`, now read-only and wired to the gateway `/v1` API, 🟡 built, see [mcp-server.md](mcp-server.md)) that exposes TitanOps platform data to AI agents (Claude, GPT, Gemini, etc.):
 
 | MCP Tool | What It Exposes | Use Case |
 |----------|----------------|----------|
@@ -1069,7 +1069,7 @@ BrainOps was retired ([brainops-retired.md](brainops-retired.md)). Its successor
 | `get_honeytoken_map` | Active honeytoken positions and status | AI understands deception coverage |
 | `explain_action` | Full evidence trail for any autonomous action | AI provides natural-language explanation to humans |
 
-**Implementation:** Single Go binary using `metoro-io/mcp-golang` (1.2k stars, already a proven Go MCP framework). Replaced the TypeScript `brainops/` directory, which is now deleted.
+**Implementation:** Single Go binary using the official Go SDK `github.com/modelcontextprotocol/go-sdk` (decision A23, Proposed, [library choice](mcp-server.md#library-choice)). The earlier text named `metoro-io/mcp-golang`: its last commit on the default branch is 2025-09-02, so it was not chosen. Replaced the TypeScript `brainops/` directory, which is now deleted. **Status:** the tool list built is not the table above. The built tools are `get_platform_info`, `get_module_health`, `get_recent_incidents`, `list_actions`, `explain_action`, `get_audit_trail` and `get_deployment_risk` (`get_deployment_verdicts` was renamed, because the gateway returns risk scores). `search_events` waits for `GET /v1/events` (`501` today). `get_honeytoken_map` is not planned in the gateway API. The server is read-only. The propose tool is ⚪ F4.
 
 **Timeline:** 2-3 weeks
 
